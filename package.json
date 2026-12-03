@@ -1,0 +1,17 @@
+{
+  "name": "image-splice-workspace",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "ImageSplice Pro v2 monorepo workspace: core splice engine + pure-static studio workbench",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "test": "npm test --workspace=@image-splice/core",
+    "build": "node scripts/build-pages.mjs",
+    "verify": "npm test && npm run build"
+  },
+  "license": "Apache-2.0"
+}

@@ -1,0 +1,18 @@
+{
+  "name": "@image-splice/core",
+  "version": "2.0.0",
+  "type": "module",
+  "description": "Zero-dependency core engine for range splicing, seam rendering, annotation coordinate transforms, and .isplice.json serialization",
+  "main": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./ranges": "./src/ranges.js",
+    "./transform": "./src/transform.js",
+    "./seam": "./src/seam.js",
+    "./project": "./src/project.js"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "license": "Apache-2.0"
+}
