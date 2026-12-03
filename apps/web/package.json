@@ -1,0 +1,11 @@
+{
+  "name": "@image-splice/web",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "ImageSplice Pro v2 pure-static studio workbench",
+  "scripts": {
+    "build": "node ../../scripts/build-pages.mjs"
+  },
+  "license": "Apache-2.0"
+}

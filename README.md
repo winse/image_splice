@@ -1,61 +1,42 @@
-# ImageSplice Pro | 图片粘贴裁剪接续工具
+# ImageSplice Pro v2 | 纯前端长图剪接与多页签标注工作台
 
-一个基于 HTML5 Canvas 的图片处理工具，支持粘贴图片、追加图片、拖拽选择区间删除接续、标注、打码等功能。
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
-## 功能特性
+> **100% 浏览器本地处理，图片绝不上传服务器** · Pure-static HTML5 Canvas studio workbench for splicing long screenshots, buffering multiple images in tabs, and keeping vector annotations aligned automatically.
 
-- **丰富标注工具** - 支持选择删除区间、马赛克、画箭头、划线、矩形、圆形/椭圆、数字标注、文字标注，支持快捷键快速切换。
-- **区间裁剪接续** - 使用"删除区间"工具拖拽选择垂直区间，按 `Delete` 键删除后自动平滑接续，并同步平移下方所有标注。
-- **多种拖拽选择模式**：
-  - 普通拖拽 = 重置选中区间
-  - `Ctrl` + 拖拽 = 增加选中区间
-  - `Shift` + 拖拽 = 从已有区间减掉
-- **矩形马赛克** - 支持矩形区域打码，效果自然。
-- **矢量化标注层**：
-  - **画箭头**：绘制渐进式箭头。
-  - **划线**：支持 `Shift` 锁定水平方向。
-  - **矩形**：支持 `Shift` 锁定为正方形。
-  - **圆形/椭圆**：从圆心开始绘制，支持椭圆，支持 `Shift` 锁定为正圆。
-  - **数字标注**：点击放置递增数字圆圈（1, 2, 3...）。
-  - **文字标注**：自定义文字内容并点击放置。
-- **标注元素交互** - 所有标注元素（箭头、线、矩形、圆、数字、文字）以及追加的图片均可**自由拖拽移动**，选中后按 `Delete` 删除。
-- **撤销/重做** - 支持多达 30 步的 `Ctrl + Z` 撤销和 `Ctrl + Y` 重做。
-- **内容重置** - 一键恢复到最初粘贴的图片状态。
-- **缩放还原** - 支持画布缩放查看细节，并可一键还原 1:1 比例。
+- **在线使用 / Live Demo**：https://winse.github.io/image_splice/
+- **v2 计划蓝图 / v2 Blueprint**：[`docs/blueprint/v2-plan.html`](docs/blueprint/v2-plan.html)（说明见 [`docs/blueprint/README.md`](docs/blueprint/README.md)）
 
-## 使用方法
+## v2 核心升级亮点
 
-1. 打开页面，按 `Ctrl + V` 粘贴主图。
-2. 再次按 `Ctrl + V` 可根据鼠标位置追加副图，追加图可拖拽移动。
-3. 使用"删除区间"工具（快捷键 `S`）选择要删除的垂直区间，按 `Delete` 执行删除并接续。
-4. 使用各标注工具在图上添加说明，支持修改颜色和粗细。
-5. 所有元素添加后均可拖拽调整位置，或选中后按 `Delete` 移除。
-6. 点击"下载"保存处理后的 PNG 图片。
+- **现代全屏 Studio 工作台**：52px 精简应用顶栏 + 左侧 58px 矢量 SVG 图标工具栏 + 全屏点阵画布舞台 + 底部悬浮状态胶囊。
+- **多页签缓冲编辑**：画布上方内置页签栏，支持 `+ 新建页签`、双击重命名、尺寸徽标、一键关闭，每个页签独立隔离主图、贴图、标注、接缝模式与 30 步撤销/重做栈。
+- **进出闭环与体验破冰**：支持一键复制 PNG 到剪贴板（`Ctrl/Cmd + C`）、拖拽文件或点击导入、内置示例长图、PNG/WebP/JPEG 质量与体积实时估算、长图自动分页打印 / 导出 PDF。
+- **可选接缝样式**：垂直与横向区间删除接续均支持 **自适应细线 / 无缝 / 撕裂锯齿 / 虚线折叠** 四种接缝模式。
+- **本地留存与双语**：可折叠左侧 **IndexedDB 本地草稿箱**、`.isplice.json` 工程文件导入导出、`中文 | EN` 静态双语切换。
 
-## 快捷键参考
+## 单仓库 Workspace 结构
 
-| 快捷键 | 功能 |
-|--------|------|
-| `Ctrl + V` | 粘贴图片（首次粘贴主图，再次粘贴为追加图） |
-| `S` | 切换到"删除区间"工具 |
-| `M` | 切换到"矩形马赛克"工具 |
-| `A` | 切换到"画箭头"工具 |
-| `L` | 切换到"划线"工具（按 `Shift` 锁定水平） |
-| `R` | 切换到"矩形"工具（按 `Shift` 锁定正方形） |
-| `C` | 切换到"圆形/椭圆"工具（从圆心绘制，按 `Shift` 锁定正圆） |
-| `N` | 切换到"数字标注"工具 |
-| `T` | 切换到"文字标注"工具 |
-| `Delete` | 删除选中的区间或选中的元素（标注/图片） |
-| `Ctrl + Z` | 撤销 |
-| `Ctrl + Y` | 重做 |
-| `Ctrl + 滚轮` | 缩放画布 |
+```text
+image_splice/
+├── docs/blueprint/        # v2 改进详细计划蓝图
+├── packages/core/         # @image-splice/core：零依赖区间算法、坐标变换、接缝渲染与工程校验
+├── apps/web/              # @image-splice/web：现代 Studio 工作台源码（多页签、草稿箱、双语、样式）
+├── scripts/               # 零外部依赖构建与语法校验脚本（生成 dist/）
+├── tests/e2e/             # 无头 Chromium 13 项端到端自动化验证脚本
+└── index.html             # v1 基础画布引擎（由 npm run build 组合输出 dist/index.html）
+```
 
-## 技术实现
+## 本地开发与验证（零外部依赖）
 
-- 纯前端实现，使用 HTML5 Canvas。
-- 采用双层结构：基础像素层（主图+马赛克）+ 矢量标注层（元素+追加图）。
-- 坐标变换算法：在删除图像区间时，自动计算并平移受影响的所有标注和追加图坐标。
+需要 Node.js 18+，无需 `npm install` 即可直接测试与构建：
 
-## 在线访问
+```bash
+npm run verify
+```
 
-https://winse.github.io/image_splice/
+### 企业内网一行部署
+
+```bash
+npm run build && python3 -m http.server 8080 --directory dist
+```
