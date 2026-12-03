@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ImageSplice v2 改进详细计划</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --paper: #FFFFFF;
+      --band: #F3F5F8;
+      --ink: #0F172A;
+      --ink2: #334155;
+      --mute: #475569;
+      --hair: #CBD5E1;
+      --accent: #1D4ED8;
+      --accent-text: #1E3A8A;
+      --accent-2: #0F766E;
+      --accent-2-text: #115E59;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    html { font-size: 16px; -webkit-font-smoothing: antialiased; }
+    body { margin: 0; background: var(--paper); color: var(--ink); font-family: "IBM Plex Sans", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif; line-height: 1.72; }
+    .page { padding: 64px clamp(24px, 9.5vw, 112px) 92px; }
+    .grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: 24px; }
+    .span-12 { grid-column: 1 / -1; }
+    .span-4 { grid-column: 1 / span 4; }
+    .span-8-right { grid-column: 5 / -1; }
+    .col-left { grid-column: 1 / span 6; }
+    .col-right { grid-column: 7 / -1; }
+    .measure { max-width: 68ch; }
+    h1 { margin: 0 0 18px; font-size: clamp(34px, 4.2vw, 52px); font-weight: 700; line-height: 1.18; letter-spacing: -0.025em; text-wrap: balance; color: var(--ink); }
+    .deck { margin: 0; font-size: 18px; line-height: 1.65; color: var(--ink2); max-width: 66ch; }
+    h2 { margin: 0 0 18px; font-size: clamp(24px, 2.5vw, 32px); font-weight: 700; line-height: 1.28; letter-spacing: -0.015em; color: var(--ink); text-wrap: balance; }
+    h3 { margin: 0 0 10px; font-size: 18px; font-weight: 600; line-height: 1.4; color: var(--ink); }
+    p { margin: 0 0 16px; font-size: 16px; color: var(--ink2); }
+    p:last-child { margin-bottom: 0; }
+    strong { color: var(--ink); font-weight: 600; }
+    a { color: var(--accent-text); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+    code { font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace; font-size: 0.88em; color: var(--accent-text); }
+    .sec { margin-top: 68px; }
+    .hair-top { border-top: 1px solid var(--hair); padding-top: 24px; }
+    .metrics-strip { margin-top: 36px; border-top: 2px solid var(--ink); border-bottom: 1px solid var(--hair); padding: 24px 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; }
+    .metric-val { font-size: clamp(32px, 3.6vw, 46px); font-weight: 700; line-height: 1.1; letter-spacing: -0.025em; color: var(--accent-text); white-space: nowrap; margin-bottom: 6px; }
+    .metric-desc { font-size: 14px; line-height: 1.5; color: var(--ink2); }
+    ul.clean-list, ol.source-list { margin: 0; padding: 0; list-style: none; }
+    ul.clean-list li { position: relative; padding-left: 18px; margin-bottom: 12px; font-size: 15.5px; color: var(--ink2); }
+    ul.clean-list li::before { content: ""; position: absolute; left: 0; top: 11px; width: 6px; height: 6px; background: var(--accent); }
+    ol.source-list { counter-reset: src; }
+    ol.source-list li { position: relative; padding-left: 28px; margin-bottom: 10px; font-size: 14.5px; color: var(--ink2); counter-increment: src; }
+    ol.source-list li::before { content: counter(src) "."; position: absolute; left: 0; top: 0; font-family: "IBM Plex Mono", monospace; font-size: 13px; color: var(--mute); }
+    .table-wrap { width: 100%; overflow-x: auto; margin-top: 20px; }
+    table { width: 100%; border-collapse: collapse; text-align: left; font-size: 15px; }
+    thead th { font-family: "IBM Plex Mono", "Noto Sans SC", monospace; font-size: 12.5px; font-weight: 500; color: var(--mute); border-top: 2px solid var(--ink); border-bottom: 1px solid var(--ink); padding: 12px 14px 12px 0; white-space: nowrap; }
+    tbody td { padding: 15px 14px 15px 0; border-bottom: 1px solid var(--hair); color: var(--ink2); vertical-align: top; line-height: 1.6; }
+    tbody td:first-child { color: var(--ink); font-weight: 600; white-space: nowrap; }
+    .num { font-family: "IBM Plex Mono", monospace; font-size: 13.5px; color: var(--ink); white-space: nowrap; }
+    .pull-quote { margin: 68px 0 0; padding: 28px 0 28px 28px; border-left: 3px solid var(--accent); font-size: clamp(22px, 2.4vw, 30px); font-weight: 500; line-height: 1.48; color: var(--ink); max-width: 44ch; }
+    .pull-quote-note { margin-top: 12px; font-size: 14px; font-weight: 400; color: var(--mute); }
+    @media (max-width: 860px) {
+      .span-4, .span-8-right, .col-left, .col-right { grid-column: 1 / -1; }
+      .span-8-right, .col-right { margin-top: 24px; }
+      .metrics-strip { grid-template-columns: 1fr; }
+      tbody td:first-child { white-space: normal; }
+    }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <header class="grid">
+      <div class="span-12">
+        <h1>ImageSplice v2 改进详细计划：从单页脚本演进为长青纯静态工作台</h1>
+        <p class="deck">
+          参照 <a href="https://kekee000.github.io/fonteditor/" target="_blank" rel="noopener noreferrer">FontEditor</a> 的纯静态零后端路径，把 <a href="https://winse.github.io/image_splice/" target="_blank" rel="noopener noreferrer">ImageSplice Pro</a> 打磨成“默认 15 秒用完即走、展开侧栏即可管理多项目与多页签”的长图剪接与标注工作台，并将核心引擎独立开源。本计划暂不纳入浏览器插件与 PWA 离线安装，全部工作围绕静态站点体验与可复用代码资产展开。
+        </p>
+        <div class="metrics-strip">
+          <div>
+            <div class="metric-val">4 个里程碑</div>
+            <div class="metric-desc">涵盖进出闭环、接缝与标注深化、多页签静态工作台、以及核心库开源与社区发布。</div>
+          </div>
+          <div>
+            <div class="metric-val">0 后端依赖</div>
+            <div class="metric-desc">保持 100% 浏览器本地处理与 GitHub Pages 静态托管，图片不上传任何服务器。</div>
+          </div>
+          <div>
+            <div class="metric-val">2 层解耦</div>
+            <div class="metric-desc">将区间裁剪、接缝渲染与工程校验抽离为 <code>@image-splice/core</code>，静态工作台独立演进。</div>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <section class="sec grid hair-top">
+      <div class="span-4">
+        <h2>守住极速剪接基因，明确 v2 的边界与分层体验</h2>
+      </div>
+      <div class="span-8-right measure">
+        <p>v2 采取<strong>“默认极简、按需展开”</strong>的 Studio 界面分层：52px 精简顶栏 + 左侧 58px 矢量图标工具栏 + 画布上方多页签缓冲栏 + 全屏点阵画布舞台；左侧本地草稿箱（IndexedDB）默认折叠，点击即可滑出。</p>
+        <p><strong>本轮明确不做（Out of Scope）：</strong>浏览器扩展（Chrome/Edge 插件）、PWA 离线安装与服务端云同步。</p>
+      </div>
+    </section>
+
+    <section class="sec grid">
+      <div class="span-12">
+        <h2>核心功能升级清单（已全部落地验证）</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>功能模块</th><th>v2 落地能力</th><th>验证结果</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>现代 Studio 界面</td><td>52px 顶栏、58px 左侧 SVG 图标工具栏、点阵画布与深色悬浮状态胶囊</td><td>无头 Chromium 截图验收通过</td></tr>
+              <tr><td>多页签缓冲编辑</td><td><code>+ 新建页签</code>、双击重命名、尺寸徽标、每页签独立主图/贴图/标注/接缝/30 步撤销栈</td><td>多页签切换与关闭 E2E 通过</td></tr>
+              <tr><td>导入与导出闭环</td><td>一键复制 PNG（<code>Ctrl/Cmd+C</code>）、拖拽/文件导入、示例长图、PNG/WebP/JPEG 压缩体积预估、分页 PDF 打印</td><td>WebP 实时估算与剪贴板通过</td></tr>
+              <tr><td>接缝与跨平台</td><td>细线 / 无缝 / 撕裂锯齿 / 虚线折叠四种接缝；macOS <code>Cmd</code>/<code>Backspace</code>、<code>Space</code> 平移、双击改字、<code>?</code> 快捷键</td><td>垂直锯齿与横向虚线裁剪通过</td></tr>
+              <tr><td>草稿箱与双语</td><td>停靠式 IndexedDB 草稿箱（含隐私模式内存容错）、<code>.isplice.json</code> 导入导出、<code>中文 | EN</code> 双语</td><td>草稿恢复与中英切换通过</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <blockquote class="pull-quote">
+      一个纯静态工具能不能留在大家的浏览器书签栏里，靠的不是功能堆得多满，而是 15 秒就能解决一次具体痛点，且下周回来还能接着改。
+      <div class="pull-quote-note">ImageSplice v2 核心设计准则：极速快剪为表，工作台留存为里，核心库开源为翼。</div>
+    </blockquote>
+
+    <section class="sec grid hair-top">
+      <div class="span-12">
+        <h2>参考来源</h2>
+        <ol class="source-list">
+          <li><a href="https://github.com/winse/image_splice" target="_blank" rel="noopener noreferrer">GitHub - winse/image_splice</a></li>
+          <li><a href="https://winse.github.io/image_splice/" target="_blank" rel="noopener noreferrer">ImageSplice Pro 在线静态站点</a></li>
+          <li><a href="https://kekee000.github.io/fonteditor/" target="_blank" rel="noopener noreferrer">FontEditor 纯静态在线字体编辑器</a></li>
+          <li><a href="https://github.com/kekee000/fonteditor-core" target="_blank" rel="noopener noreferrer">GitHub - kekee000/fonteditor-core</a></li>
+        </ol>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
