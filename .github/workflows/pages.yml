@@ -23,7 +23,7 @@ jobs:
   deploy:
     environment:
       name: github-pages
-      url: ${{ [invalid URL]_url }}
+      url: "https://winse.github.io/image_splice/"
     runs-on: ubuntu-latest
     needs: build
     steps:
