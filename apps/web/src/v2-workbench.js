@@ -614,9 +614,10 @@
     panStart = null;
   });
 
-  // === Multi-Tab Image Buffering System ===
+  // === Multi-Tab Image Buffering System (Zero-Copy Instant Switch + Full-Area Click) ===
   const tabBarEl = document.getElementById("v2TabBar");
   let tabSeq = 1;
+  let isSwitchingTab = false;
   const tabs = [
     {
       id: `tab_${tabSeq}`,
@@ -644,15 +645,6 @@
     return tabs.find((tb) => tb.id === activeTabId) || tabs[0];
   }
 
-  function cloneHistoryStack(stack) {
-    return stack.map((entry) => ({
-      data: entry.data ? cloneImageData(entry.data) : null,
-      anns: JSON.parse(JSON.stringify(entry.anns || [])),
-      layers: clonePastedImages(entry.layers || []),
-      counter: entry.counter || 1
-    }));
-  }
-
   function saveActiveTabState() {
     const tab = getActiveTab();
     if (!tab) return;
@@ -660,58 +652,63 @@
     tab.hasImage = Boolean(imageData);
     tab.width = imageData ? canvas.width : 0;
     tab.height = imageData ? canvas.height : 0;
-    tab.imageData = imageData ? cloneImageData(imageData) : null;
-    tab.originalData = originalData ? cloneImageData(originalData) : null;
-    tab.annotations = JSON.parse(JSON.stringify(annotations || []));
-    tab.pastedImages = clonePastedImages(pastedImages || []);
+    tab.imageData = imageData;
+    tab.originalData = originalData;
+    tab.annotations = annotations;
+    tab.pastedImages = pastedImages;
     tab.numberCounter = numberCounter;
     tab.zoomScale = zoomScale;
     tab.seamStyle = window.__v2SeamStyle || "solid";
-    tab.undoStack = cloneHistoryStack(undoStack);
-    tab.redoStack = cloneHistoryStack(redoStack);
+    tab.undoStack = undoStack.slice();
+    tab.redoStack = redoStack.slice();
   }
 
   function restoreTabState(tab) {
     if (!tab) return;
-    clearSelectedElement();
-    clearSelection();
-    currentDraftId = tab.draftId || null;
-    window.__v2SeamStyle = tab.seamStyle || "solid";
-    if (seamSelect) seamSelect.value = window.__v2SeamStyle;
+    isSwitchingTab = true;
+    try {
+      clearSelectedElement();
+      clearSelection();
+      currentDraftId = tab.draftId || null;
+      window.__v2SeamStyle = tab.seamStyle || "solid";
+      if (seamSelect) seamSelect.value = window.__v2SeamStyle;
 
-    undoStack.splice(0, undoStack.length, ...cloneHistoryStack(tab.undoStack || []));
-    redoStack.splice(0, redoStack.length, ...cloneHistoryStack(tab.redoStack || []));
+      undoStack.splice(0, undoStack.length, ...(tab.undoStack || []));
+      redoStack.splice(0, redoStack.length, ...(tab.redoStack || []));
 
-    if (tab.hasImage && tab.imageData) {
-      imageData = cloneImageData(tab.imageData);
-      originalData = tab.originalData ? cloneImageData(tab.originalData) : cloneImageData(tab.imageData);
-      annotations = JSON.parse(JSON.stringify(tab.annotations || []));
-      pastedImages = clonePastedImages(tab.pastedImages || []);
-      numberCounter = tab.numberCounter || 1;
-      zoomScale = tab.zoomScale || 1;
-      canvas.width = imageData.width;
-      canvas.height = imageData.height;
-      canvas.hidden = false;
-      empty.hidden = true;
-      render();
-      updateButtons();
-      updateMetrics();
-    } else {
-      imageData = null;
-      originalData = null;
-      annotations = [];
-      pastedImages = [];
-      numberCounter = 1;
-      zoomScale = 1;
-      canvas.width = 0;
-      canvas.height = 0;
-      canvas.hidden = true;
-      empty.hidden = false;
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      if (metricsEl) metricsEl.innerHTML = "";
-      updateButtons();
+      if (tab.hasImage && tab.imageData) {
+        imageData = tab.imageData;
+        originalData = tab.originalData || tab.imageData;
+        annotations = tab.annotations || [];
+        pastedImages = tab.pastedImages || [];
+        numberCounter = tab.numberCounter || 1;
+        zoomScale = tab.zoomScale || 1;
+        canvas.width = imageData.width;
+        canvas.height = imageData.height;
+        canvas.hidden = false;
+        empty.hidden = true;
+        render();
+        updateButtons();
+        updateMetrics();
+      } else {
+        imageData = null;
+        originalData = null;
+        annotations = [];
+        pastedImages = [];
+        numberCounter = 1;
+        zoomScale = 1;
+        canvas.width = 0;
+        canvas.height = 0;
+        canvas.hidden = true;
+        empty.hidden = false;
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        if (metricsEl) metricsEl.innerHTML = "";
+        updateButtons();
+      }
+      syncV2Buttons();
+    } finally {
+      isSwitchingTab = false;
     }
-    syncV2Buttons();
   }
 
   function renderTabs() {
@@ -722,7 +719,7 @@
       active.width = imageData ? canvas.width : 0;
       active.height = imageData ? canvas.height : 0;
     }
-    tabBarEl.innerHTML = "";
+    const frag = document.createDocumentFragment();
 
     for (const tab of tabs) {
       const el = document.createElement("div");
@@ -738,7 +735,7 @@
       const titleSpan = document.createElement("span");
       titleSpan.className = "v2-tab-title";
       titleSpan.textContent = tab.customTitle ? tab.title : `${t("tabPrefix")} ${tab.indexNum}`;
-      titleSpan.title = titleSpan.textContent;
+      el.title = titleSpan.textContent;
       el.appendChild(titleSpan);
 
       if (tab.hasImage && tab.width > 0 && tab.height > 0) {
@@ -751,26 +748,12 @@
       const closeBtn = document.createElement("button");
       closeBtn.type = "button";
       closeBtn.className = "v2-tab-close";
+      closeBtn.dataset.closeTabId = tab.id;
       closeBtn.textContent = "×";
       closeBtn.title = currentLang === "zh" ? "关闭页签" : "Close tab";
-      closeBtn.addEventListener("click", (ev) => {
-        ev.stopPropagation();
-        closeTab(tab.id);
-      });
       el.appendChild(closeBtn);
 
-      el.addEventListener("click", () => switchToTab(tab.id));
-      el.addEventListener("dblclick", () => {
-        const cur = titleSpan.textContent;
-        const next = prompt(t("tabRenamePrompt"), cur);
-        if (next && next.trim()) {
-          tab.title = next.trim();
-          tab.customTitle = true;
-          renderTabs();
-        }
-      });
-
-      tabBarEl.appendChild(el);
+      frag.appendChild(el);
     }
 
     const addBtn = document.createElement("button");
@@ -778,8 +761,53 @@
     addBtn.id = "btnV2AddTab";
     addBtn.className = "v2-tab-add";
     addBtn.textContent = `+ ${t("newTab")}`;
-    addBtn.addEventListener("click", () => createNewTab());
-    tabBarEl.appendChild(addBtn);
+    frag.appendChild(addBtn);
+
+    tabBarEl.innerHTML = "";
+    tabBarEl.appendChild(frag);
+  }
+
+  if (tabBarEl) {
+    tabBarEl.addEventListener("mousedown", (ev) => {
+      if (ev.button !== 0) return;
+      if (ev.target.closest(".v2-tab-close") || ev.target.closest("#btnV2AddTab")) return;
+      const tabEl = ev.target.closest(".v2-tab");
+      if (tabEl && tabEl.dataset.tabId) {
+        switchToTab(tabEl.dataset.tabId);
+      }
+    });
+
+    tabBarEl.addEventListener("click", (ev) => {
+      const closeBtn = ev.target.closest(".v2-tab-close");
+      if (closeBtn && closeBtn.dataset.closeTabId) {
+        ev.stopPropagation();
+        closeTab(closeBtn.dataset.closeTabId);
+        return;
+      }
+      if (ev.target.closest("#btnV2AddTab")) {
+        createNewTab();
+        return;
+      }
+      const tabEl = ev.target.closest(".v2-tab");
+      if (tabEl && tabEl.dataset.tabId && tabEl.dataset.tabId !== activeTabId) {
+        switchToTab(tabEl.dataset.tabId);
+      }
+    });
+
+    tabBarEl.addEventListener("dblclick", (ev) => {
+      if (ev.target.closest(".v2-tab-close") || ev.target.closest("#btnV2AddTab")) return;
+      const tabEl = ev.target.closest(".v2-tab");
+      if (!tabEl || !tabEl.dataset.tabId) return;
+      const tab = tabs.find((tb) => tb.id === tabEl.dataset.tabId);
+      if (!tab) return;
+      const cur = tab.customTitle ? tab.title : `${t("tabPrefix")} ${tab.indexNum}`;
+      const next = prompt(t("tabRenamePrompt"), cur);
+      if (next && next.trim()) {
+        tab.title = next.trim();
+        tab.customTitle = true;
+        renderTabs();
+      }
+    });
   }
 
   function switchToTab(targetId) {
@@ -788,8 +816,8 @@
     if (!target) return;
     saveActiveTabState();
     activeTabId = targetId;
-    restoreTabState(target);
     renderTabs();
+    restoreTabState(target);
   }
 
   function createNewTab(customTitle) {
@@ -816,8 +844,8 @@
     };
     tabs.push(newTab);
     activeTabId = newTab.id;
-    restoreTabState(newTab);
     renderTabs();
+    restoreTabState(newTab);
     return newTab;
   }
 
@@ -851,7 +879,17 @@
     renderTabs();
   }
 
-  const tabSyncObserver = new MutationObserver(() => renderTabs());
+  const tabSyncObserver = new MutationObserver(() => {
+    if (isSwitchingTab) return;
+    const active = getActiveTab();
+    if (!active) return;
+    const curHas = Boolean(imageData);
+    const curW = curHas ? canvas.width : 0;
+    const curH = curHas ? canvas.height : 0;
+    if (active.hasImage !== curHas || active.width !== curW || active.height !== curH) {
+      renderTabs();
+    }
+  });
   if (canvas) tabSyncObserver.observe(canvas, { attributes: true, attributeFilter: ["width", "height", "hidden"] });
 
   window.__v2Tabs = {

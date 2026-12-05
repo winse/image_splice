@@ -777,8 +777,8 @@ html, body {
   background: #f1f5f9;
   border-bottom: 1px solid var(--line);
   display: flex;
-  align-items: flex-end;
-  padding: 4px 10px 0;
+  align-items: stretch;
+  padding: 3px 10px 0;
   gap: 4px;
   overflow-x: auto;
   overflow-y: hidden;
@@ -786,10 +786,10 @@ html, body {
 }
 
 .v2-tab {
-  height: 33px;
-  max-width: 220px;
-  min-width: 112px;
-  padding: 0 8px 0 10px;
+  height: 100%;
+  max-width: 240px;
+  min-width: 118px;
+  padding: 0 8px 0 12px;
   border-radius: 8px 8px 0 0;
   border: 1px solid transparent;
   border-bottom: none;
@@ -802,7 +802,13 @@ html, body {
   cursor: pointer;
   user-select: none;
   flex-shrink: 0;
-  transition: background 0.12s ease, color 0.12s ease;
+  transition: background 0.08s ease, color 0.08s ease;
+}
+
+.v2-tab-dot,
+.v2-tab-title,
+.v2-tab-dim {
+  pointer-events: none;
 }
 
 .v2-tab:hover {
