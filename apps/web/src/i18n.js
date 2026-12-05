@@ -59,7 +59,22 @@ export const I18N = {
     maximize: "最大化",
     exitMaximize: "退出最大化 (Esc)",
     cutCopiedOk: "已剪切选中区域并复制到剪贴板。",
-    cutDoneNoClip: "已剪切选中区域（当前环境剪贴板写入受限）。"
+    cutDoneNoClip: "已剪切选中区域（当前环境剪贴板写入受限）。",
+    collapseRail: "收起工具栏",
+    railSelect: "删除区间",
+    railMosaic: "马赛克",
+    railArrow: "箭头",
+    railLine: "划线",
+    railRect: "矩形",
+    railCircle: "圆形",
+    railNumber: "数字标注",
+    railText: "文字标注",
+    railZoomReset: "比例还原",
+    railRotateL: "左旋 90°",
+    railRotateR: "右旋 90°",
+    railFlipH: "水平翻转",
+    railFlipV: "垂直翻转",
+    railReset: "重置页签"
   },
   en: {
     drafts: "Drafts",
@@ -121,6 +136,21 @@ export const I18N = {
     maximize: "Maximize",
     exitMaximize: "Exit Maximize (Esc)",
     cutCopiedOk: "Cut selected region and copied to clipboard.",
-    cutDoneNoClip: "Cut selected region (clipboard write unavailable)."
+    cutDoneNoClip: "Cut selected region (clipboard write unavailable).",
+    collapseRail: "Collapse",
+    railSelect: "Splice Cut",
+    railMosaic: "Mosaic",
+    railArrow: "Arrow",
+    railLine: "Line",
+    railRect: "Rect",
+    railCircle: "Circle",
+    railNumber: "Number",
+    railText: "Text",
+    railZoomReset: "1:1 Zoom",
+    railRotateL: "Rotate L",
+    railRotateR: "Rotate R",
+    railFlipH: "Flip H",
+    railFlipV: "Flip V",
+    railReset: "Reset Tab"
   }
 };
