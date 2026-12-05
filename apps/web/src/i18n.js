@@ -27,7 +27,7 @@ export const I18N = {
     btnRotateR: "右",
     btnFlipH: "水平",
     btnFlipV: "垂直",
-    btnReset: "重置",
+    btnReset: "重置当前页签图片到初始状态",
     btnSave: "下载 PNG",
     emptyTitle: "粘贴、拖拽图片，或点击下方按钮快速开始",
     emptySub: "100% 浏览器本地处理，图片绝不上传服务器",
@@ -55,7 +55,11 @@ export const I18N = {
     subHint: "纵向/横向拖拽选区按 Delete 剪接 · Alt 强选 · Space 拖拽平移 · ? 快捷键",
     newTab: "新建页签",
     tabPrefix: "图片",
-    tabRenamePrompt: "重命名页签"
+    tabRenamePrompt: "重命名页签",
+    maximize: "最大化",
+    exitMaximize: "退出最大化 (Esc)",
+    cutCopiedOk: "已剪切选中区域并复制到剪贴板。",
+    cutDoneNoClip: "已剪切选中区域（当前环境剪贴板写入受限）。"
   },
   en: {
     drafts: "Drafts",
@@ -85,7 +89,7 @@ export const I18N = {
     btnRotateR: "Rot R",
     btnFlipH: "Flip H",
     btnFlipV: "Flip V",
-    btnReset: "Reset",
+    btnReset: "Reset current tab image to initial state",
     btnSave: "PNG",
     emptyTitle: "Paste, drop an image, or try the built-in sample",
     emptySub: "100% local in-browser processing — images never leave your device",
@@ -113,6 +117,10 @@ export const I18N = {
     subHint: "Drag vertically/horizontally & press Delete to splice · Alt force select · Space pan · ? shortcuts",
     newTab: "New Tab",
     tabPrefix: "Image",
-    tabRenamePrompt: "Rename tab"
+    tabRenamePrompt: "Rename tab",
+    maximize: "Maximize",
+    exitMaximize: "Exit Maximize (Esc)",
+    cutCopiedOk: "Cut selected region and copied to clipboard.",
+    cutDoneNoClip: "Cut selected region (clipboard write unavailable)."
   }
 };

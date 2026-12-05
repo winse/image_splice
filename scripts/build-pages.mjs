@@ -74,6 +74,12 @@ const newCutX = `        const gap = getCutGapForRangeX(r, canvasWidth);
 if (!scriptPart.includes(oldCutX)) throw new Error("Cut X seam anchor not found");
 scriptPart = scriptPart.replace(oldCutX, newCutX);
 
+const oldResetConfirm = 'confirm("确定要恢复到初始图片？所有未保存的更改将丢失。")';
+const newResetConfirm = 'confirm("确定要恢复当前页签的图片到初始状态吗？该页签所有未保存的更改将丢失。")';
+if (scriptPart.includes(oldResetConfirm)) {
+  scriptPart = scriptPart.replace(oldResetConfirm, newResetConfirm);
+}
+
 const jsParts = [
   `const DEFAULT_CUT_GAP = 2;\nfunction getSeamGapSize(seamStyle) {\n  if (seamStyle === "none") return 0;\n  if (seamStyle === "jagged") return 10;\n  if (seamStyle === "dashed") return 6;\n  return DEFAULT_CUT_GAP;\n}`,
   ...["packages/core/src/seam.js", "packages/core/src/project.js", "apps/web/src/i18n.js", "apps/web/src/drafts-db.js", "apps/web/src/v2-workbench.js"].map(
