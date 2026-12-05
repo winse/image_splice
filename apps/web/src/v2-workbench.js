@@ -109,6 +109,10 @@
       const el = document.getElementById(id);
       if (el) el.textContent = t(k);
     }
+    document.querySelectorAll("[data-i18n-label]").forEach((el) => {
+      const key = el.getAttribute("data-i18n-label");
+      if (key) el.textContent = t(key);
+    });
     if (seamSelect) {
       const labels = [t("seamSolid"), t("seamNone"), t("seamJagged"), t("seamDashed")];
       Array.from(seamSelect.options).forEach((opt, idx) => {
@@ -956,6 +960,27 @@
     }
     setStatus(copied ? t("cutCopiedOk") : t("cutDoneNoClip"));
   }
+
+  // === Expandable Left Tool Rail ===
+  const toolRailEl = document.getElementById("v2ToolRail");
+  const btnToggleRail = document.getElementById("btnV2ToggleRail");
+
+  function setRailExpanded(expanded) {
+    if (!toolRailEl) return;
+    const next = typeof expanded === "boolean" ? expanded : !toolRailEl.classList.contains("expanded");
+    toolRailEl.classList.toggle("expanded", next);
+    if (btnToggleRail) btnToggleRail.setAttribute("aria-expanded", next ? "true" : "false");
+    try { localStorage.setItem("imagesplice_rail_expanded", next ? "1" : "0"); } catch (_e) {}
+  }
+
+  if (btnToggleRail) {
+    btnToggleRail.addEventListener("click", () => setRailExpanded());
+  }
+  try {
+    if (localStorage.getItem("imagesplice_rail_expanded") === "1") {
+      setRailExpanded(true);
+    }
+  } catch (_e) {}
 
   applyI18n();
   renderTabs();
