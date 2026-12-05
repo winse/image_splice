@@ -561,16 +561,20 @@ html, body {
   left: 50%;
   bottom: 14px;
   transform: translateX(-50%);
-  background: rgba(15, 23, 42, 0.88);
-  color: #f8fafc;
-  backdrop-filter: blur(8px);
+  background: rgba(15, 23, 42, 0.46);
+  color: #ffffff;
+  backdrop-filter: blur(4px);
   padding: 6px 14px;
   border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
   font-size: 12px;
   display: flex;
   align-items: center;
   gap: 12px;
-  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.22);
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.14);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+  opacity: 0.78;
+  pointer-events: none;
   max-width: 92%;
   white-space: nowrap;
   overflow: hidden;
@@ -601,13 +605,16 @@ html, body {
 
 .toast {
   pointer-events: none !important;
-  background: rgba(15, 23, 42, 0.92) !important;
+  background: rgba(15, 23, 42, 0.48) !important;
   color: #ffffff !important;
-  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  backdrop-filter: blur(4px) !important;
+  border: 1px solid rgba(255, 255, 255, 0.18) !important;
   border-radius: 9px !important;
   font-size: 12.5px !important;
   padding: 8px 14px !important;
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.2) !important;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45) !important;
+  opacity: 0.82 !important;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.14) !important;
 }
 
 .v2-modal-backdrop {
@@ -850,18 +857,22 @@ html, body {
   height: 32px;
   padding: 0 12px;
   border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  background: rgba(15, 23, 42, 0.86);
-  color: #f8fafc;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(15, 23, 42, 0.44);
+  color: #ffffff;
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
-  backdrop-filter: blur(8px);
-  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.24);
+  backdrop-filter: blur(4px);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+  opacity: 0.72;
+  transition: opacity 0.16s ease, background 0.16s ease;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.14);
 }
 
 .v2-exit-max-btn:hover {
-  background: #0f172a;
+  background: rgba(15, 23, 42, 0.82);
+  opacity: 0.96;
 }
 
 .v2-app.v2-maximized .v2-exit-max-btn {
