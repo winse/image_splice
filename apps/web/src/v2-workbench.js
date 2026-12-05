@@ -66,6 +66,8 @@
       [btnImport, "importFile"],
       [btnDemo, "demo"],
       [btnHelp, "help"],
+      [document.getElementById("btnV2Maximize"), "maximize"],
+      [document.getElementById("btnV2ExitMaximize"), "exitMaximize"],
       [btnCopy, "copy"],
       [btnExportMore, "exportMore"],
       [btnSaveDraft, "saveDraft"],
@@ -565,9 +567,15 @@
       if (helpModal) helpModal.classList.remove("open");
       if (exportModal) exportModal.classList.remove("open");
       toggleDrawer(false);
+      setMaximizedMode(false);
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c" && imageData) {
       e.preventDefault();
       copyCanvasToClipboard();
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "x" && imageData) {
+      if (hasSelection() || getSelectedElement()) {
+        e.preventDefault();
+        cutSelectedRegionToClipboard();
+      }
     } else if (!e.ctrlKey && !e.metaKey && e.key === "Backspace" && imageData) {
       if (deleteSelectedElement()) {
         e.preventDefault();
@@ -856,6 +864,98 @@
       height: tb.id === activeTabId ? (imageData ? canvas.height : 0) : tb.height
     }))
   };
+
+  // === Maximize / Focus Mode ===
+  const appRootEl = document.querySelector(".v2-app");
+  const btnMaximize = document.getElementById("btnV2Maximize");
+  const btnExitMaximize = document.getElementById("btnV2ExitMaximize");
+
+  function setMaximizedMode(on) {
+    if (!appRootEl) return;
+    const next = typeof on === "boolean" ? on : !appRootEl.classList.contains("v2-maximized");
+    appRootEl.classList.toggle("v2-maximized", next);
+  }
+
+  if (btnMaximize) btnMaximize.addEventListener("click", () => setMaximizedMode(true));
+  if (btnExitMaximize) btnExitMaximize.addEventListener("click", () => setMaximizedMode(false));
+
+  // === Ctrl/Cmd + X: Copy selected region to clipboard then cut & splice ===
+  function extractSelectedRegionCanvas() {
+    const composed = buildComposedCanvas();
+    if (cutRanges.length > 0) {
+      const ranges = mergeRanges(cutRanges);
+      const totalH = totalSelectedHeight(ranges);
+      if (totalH > 0) {
+        const out = document.createElement("canvas");
+        out.width = composed.width;
+        out.height = totalH;
+        const octx = out.getContext("2d");
+        let dstY = 0;
+        for (const r of ranges) {
+          const h = r.y2 - r.y1;
+          if (h > 0) {
+            octx.drawImage(composed, 0, r.y1, composed.width, h, 0, dstY, composed.width, h);
+            dstY += h;
+          }
+        }
+        return out;
+      }
+    }
+    if (cutRangesX.length > 0) {
+      const ranges = mergeRangesX(cutRangesX);
+      const totalW = totalSelectedWidth(ranges);
+      if (totalW > 0) {
+        const out = document.createElement("canvas");
+        out.width = totalW;
+        out.height = composed.height;
+        const octx = out.getContext("2d");
+        let dstX = 0;
+        for (const r of ranges) {
+          const w = r.x2 - r.x1;
+          if (w > 0) {
+            octx.drawImage(composed, r.x1, 0, w, composed.height, dstX, 0, w, composed.height);
+            dstX += w;
+          }
+        }
+        return out;
+      }
+    }
+    const sel = getSelectedElement();
+    if (sel && sel.kind === "image" && sel.item) {
+      const layer = sel.item;
+      const out = document.createElement("canvas");
+      out.width = Math.max(1, Math.round(layer.width));
+      out.height = Math.max(1, Math.round(layer.height));
+      const src = getPastedImageSource(layer);
+      if (src) out.getContext("2d").drawImage(src, 0, 0, out.width, out.height);
+      return out;
+    }
+    return null;
+  }
+
+  async function cutSelectedRegionToClipboard() {
+    if (!imageData) return;
+    const regionCanvas = extractSelectedRegionCanvas();
+    let copied = false;
+    if (regionCanvas) {
+      window.__v2LastCutRegion = { width: regionCanvas.width, height: regionCanvas.height };
+      try {
+        const blob = await new Promise((resolve) => regionCanvas.toBlob(resolve, "image/png"));
+        if (navigator.clipboard && window.ClipboardItem && blob) {
+          await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+          copied = true;
+        }
+      } catch (_err) {
+        copied = false;
+      }
+    }
+    if (hasSelection()) {
+      doCut();
+    } else {
+      deleteSelectedElement();
+    }
+    setStatus(copied ? t("cutCopiedOk") : t("cutDoneNoClip"));
+  }
 
   applyI18n();
   renderTabs();

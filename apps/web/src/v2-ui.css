@@ -703,7 +703,6 @@ html, body {
   width: 145px;
 }
 
-/* Multi-Tab Bar inside Canvas Stage */
 .v2-tabbar {
   height: 38px;
   flex-shrink: 0;
@@ -829,4 +828,44 @@ html, body {
   background: #ffffff;
   border-color: var(--accent);
   color: var(--accent);
+}
+
+/* Maximize / Focus Mode: hide header, subbar & tabbar so canvas fills 100% viewport */
+.v2-app.v2-maximized .v2-topbar,
+.v2-app.v2-maximized .v2-subbar,
+.v2-app.v2-maximized .v2-tabbar {
+  display: none !important;
+}
+
+.v2-app.v2-maximized .toast-container {
+  top: 56px !important;
+}
+
+.v2-exit-max-btn {
+  display: none;
+  position: absolute;
+  top: 12px;
+  right: 16px;
+  z-index: 60;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(15, 23, 42, 0.86);
+  color: #f8fafc;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.24);
+}
+
+.v2-exit-max-btn:hover {
+  background: #0f172a;
+}
+
+.v2-app.v2-maximized .v2-exit-max-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
