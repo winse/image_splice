@@ -152,7 +152,6 @@
     return tempCanvas;
   }
 
-  // Lightweight in-app clipboard fallback for cross-tab paste when OS clipboard is restricted
   let inAppClipboard = null;
 
   function saveToInAppClipboard(canvasEl) {
@@ -166,7 +165,6 @@
     window.__v2InAppClipboard = { width: canvasEl.width, height: canvasEl.height };
   }
 
-  // Safari-safe: construct ClipboardItem synchronously with a Blob Promise inside user gesture
   function writeCanvasToOSClipboard(canvasEl) {
     if (!canvasEl || !navigator.clipboard || !window.ClipboardItem) {
       return Promise.resolve(false);
@@ -600,7 +598,6 @@
     }
   });
 
-  // Fallback paste: if native paste event has no OS image item, paste from in-app clipboard
   window.addEventListener("paste", (event) => {
     const activeEl = document.activeElement;
     const tag = (activeEl && activeEl.tagName || "").toLowerCase();
@@ -624,6 +621,9 @@
       e.preventDefault();
       isSpacePanning = true;
       canvasBox.classList.add("v2-panning");
+    } else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === "f") {
+      e.preventDefault();
+      setMaximizedMode();
     } else if (e.key === "?" || (e.shiftKey && e.key === "/")) {
       e.preventDefault();
       if (helpModal) helpModal.classList.toggle("open");

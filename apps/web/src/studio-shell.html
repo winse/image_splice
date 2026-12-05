@@ -41,7 +41,7 @@
         <button id="btnSave" title="下载 PNG" disabled>下载 PNG</button>
         <button id="btnV2ExportMore" title="JPG/WebP/PDF/.isplice.json" disabled>导出...</button>
         <div class="v2-divider-v"></div>
-        <button id="btnV2Maximize" type="button" class="v2-ghost" title="最大化工作区 (隐藏顶栏与页签)">最大化</button>
+        <button id="btnV2Maximize" type="button" class="v2-ghost" title="最大化工作区 (F)">最大化 (F)</button>
         <button id="btnV2Lang" type="button" class="v2-ghost">中文 | EN</button>
         <button id="btnV2Help" type="button" class="v2-ghost" title="快捷键与指南 (?)">帮助 (?)</button>
         <a href="https://github.com/winse/image_splice" target="_blank" class="github-link" title="GitHub">
@@ -77,7 +77,7 @@
         <button id="btnQuickDelete" class="danger" style="display: none;">删除 (Del)</button>
       </div>
       <div class="v2-subbar-right" style="color:#64748b;font-size:12px;">
-        <span id="v2SubHint">纵向/横向拖拽选区按 Delete 剪接 · Alt 强选 · Space 拖拽平移 · ? 快捷键</span>
+        <span id="v2SubHint">纵向/横向拖拽选区按 Delete 剪接 · Alt 强选 · Space 拖拽平移 · F 最大化 · ? 快捷键</span>
       </div>
     </div>
 
@@ -186,7 +186,7 @@
             <div class="v2-empty-kbd">提示：直接按 <kbd>Ctrl</kbd> / <kbd>Cmd</kbd> + <kbd>V</kbd> 粘贴截图，再次粘贴可在鼠标处追加副图</div>
           </div>
         </div>
-        <button id="btnV2ExitMaximize" type="button" class="v2-exit-max-btn" title="退出最大化 (Esc)">退出最大化 (Esc)</button>
+        <button id="btnV2ExitMaximize" type="button" class="v2-exit-max-btn" title="退出最大化 (F / Esc)">退出最大化 (F / Esc)</button>
         <div id="metrics" class="v2-statusbar metric"></div>
       </section>
     </div>
@@ -241,7 +241,7 @@
           <tr><td>Ctrl / Cmd + V</td><td>粘贴主图 / 在鼠标处追加副图</td></tr>
           <tr><td>Ctrl / Cmd + C</td><td>一键复制成品 PNG 到剪贴板</td></tr>
           <tr><td>Ctrl / Cmd + X</td><td>剪切选中区间（复制到剪贴板并删除接续）</td></tr>
-          <tr><td>F11 / 最大化按钮</td><td>最大化工作区（隐藏顶栏与页签，Esc 退出）</td></tr>
+          <tr><td>F / Esc</td><td>切换最大化工作区（隐藏顶栏与页签）</td></tr>
           <tr><td>Delete / Backspace</td><td>执行区间删除接续 / 删除选中元素</td></tr>
           <tr><td>S / M / A / L / R / C / N / T</td><td>切换删除区间 / 马赛克 / 箭头 / 线 / 矩形 / 圆 / 数字 / 文字</td></tr>
           <tr><td>Alt + 拖拽</td><td>强制框选删除区间（穿透贴图与标注）</td></tr>
