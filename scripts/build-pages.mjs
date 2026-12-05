@@ -80,6 +80,13 @@ if (scriptPart.includes(oldResetConfirm)) {
   scriptPart = scriptPart.replace(oldResetConfirm, newResetConfirm);
 }
 
+// Guard v1 keydown against IME composition & focused form inputs
+const v1KeydownHead = 'window.addEventListener("keydown", (event) => {';
+const v1KeydownSafe = 'window.addEventListener("keydown", (event) => {\n      if (event.isComposing || event.keyCode === 229) return;\n      const __t = (document.activeElement && document.activeElement.tagName || "").toLowerCase();\n      if (__t === "input" || __t === "textarea" || __t === "select" || (document.activeElement && document.activeElement.isContentEditable)) return;';
+if (scriptPart.includes(v1KeydownHead)) {
+  scriptPart = scriptPart.replace(v1KeydownHead, v1KeydownSafe);
+}
+
 const jsParts = [
   `const DEFAULT_CUT_GAP = 2;\nfunction getSeamGapSize(seamStyle) {\n  if (seamStyle === "none") return 0;\n  if (seamStyle === "jagged") return 10;\n  if (seamStyle === "dashed") return 6;\n  return DEFAULT_CUT_GAP;\n}`,
   ...["packages/core/src/seam.js", "packages/core/src/project.js", "apps/web/src/i18n.js", "apps/web/src/drafts-db.js", "apps/web/src/v2-workbench.js"].map(

@@ -152,19 +152,64 @@
     return tempCanvas;
   }
 
+  // Lightweight in-app clipboard fallback for cross-tab paste when OS clipboard is restricted
+  let inAppClipboard = null;
+
+  function saveToInAppClipboard(canvasEl) {
+    if (!canvasEl) return;
+    inAppClipboard = {
+      dataUrl: canvasEl.toDataURL("image/png"),
+      width: canvasEl.width,
+      height: canvasEl.height,
+      timestamp: Date.now()
+    };
+    window.__v2InAppClipboard = { width: canvasEl.width, height: canvasEl.height };
+  }
+
+  // Safari-safe: construct ClipboardItem synchronously with a Blob Promise inside user gesture
+  function writeCanvasToOSClipboard(canvasEl) {
+    if (!canvasEl || !navigator.clipboard || !window.ClipboardItem) {
+      return Promise.resolve(false);
+    }
+    try {
+      const blobPromise = new Promise((resolve, reject) => {
+        canvasEl.toBlob((blob) => {
+          if (blob) resolve(blob);
+          else reject(new Error("toBlob returned null"));
+        }, "image/png");
+      });
+      return navigator.clipboard
+        .write([new ClipboardItem({ "image/png": blobPromise })])
+        .then(() => true)
+        .catch(() => false);
+    } catch (_err) {
+      return Promise.resolve(false);
+    }
+  }
+
+  function pasteFromInAppClipboard() {
+    if (!inAppClipboard || !inAppClipboard.dataUrl) return false;
+    const img = new Image();
+    img.onload = () => {
+      if (!imageData) loadImageToCanvas(img);
+      else appendImageToCanvas(img);
+      renderTabs();
+      setStatus(t("pastedFromInApp"));
+    };
+    img.src = inAppClipboard.dataUrl;
+    return true;
+  }
+
   async function copyCanvasToClipboard() {
     if (!imageData) return;
-    try {
-      const outCanvas = buildComposedCanvas();
-      const blob = await new Promise((resolve) => outCanvas.toBlob(resolve, "image/png"));
-      if (navigator.clipboard && window.ClipboardItem && blob) {
-        await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
-        setStatus(t("copiedOk"));
-      } else {
-        setStatus(t("copiedFail"));
-      }
-    } catch (_err) {
-      setStatus(t("copiedFail"));
+    const isRegion = hasSelection() || (getSelectedElement() && getSelectedElement().kind === "image");
+    const targetCanvas = isRegion ? (extractSelectedRegionCanvas() || buildComposedCanvas()) : buildComposedCanvas();
+    saveToInAppClipboard(targetCanvas);
+    const copied = await writeCanvasToOSClipboard(targetCanvas);
+    if (copied) {
+      setStatus(isRegion ? t("copiedRegionOk") : t("copiedOk"));
+    } else {
+      setStatus(t("copiedInAppOnly"));
     }
   }
   if (btnCopy) btnCopy.addEventListener("click", copyCanvasToClipboard);
@@ -555,9 +600,24 @@
     }
   });
 
+  // Fallback paste: if native paste event has no OS image item, paste from in-app clipboard
+  window.addEventListener("paste", (event) => {
+    const activeEl = document.activeElement;
+    const tag = (activeEl && activeEl.tagName || "").toLowerCase();
+    if (tag === "input" || tag === "textarea" || tag === "select" || (activeEl && activeEl.isContentEditable)) return;
+    const items = event.clipboardData && event.clipboardData.items ? Array.from(event.clipboardData.items) : [];
+    const hasOsImage = items.some((it) => it.type && it.type.startsWith("image/"));
+    if (!hasOsImage && inAppClipboard) {
+      event.preventDefault();
+      pasteFromInAppClipboard();
+    }
+  });
+
   window.addEventListener("keydown", (e) => {
-    const tag = (document.activeElement && document.activeElement.tagName || "").toLowerCase();
-    const inInput = tag === "input" || tag === "textarea" || tag === "select";
+    if (e.isComposing || e.keyCode === 229) return;
+    const activeEl = document.activeElement;
+    const tag = (activeEl && activeEl.tagName || "").toLowerCase();
+    const inInput = tag === "input" || tag === "textarea" || tag === "select" || (activeEl && activeEl.isContentEditable);
     if (inInput) return;
 
     if (e.code === "Space" && imageData) {
@@ -978,25 +1038,19 @@
   async function cutSelectedRegionToClipboard() {
     if (!imageData) return;
     const regionCanvas = extractSelectedRegionCanvas();
-    let copied = false;
+    let copiedPromise = Promise.resolve(false);
     if (regionCanvas) {
       window.__v2LastCutRegion = { width: regionCanvas.width, height: regionCanvas.height };
-      try {
-        const blob = await new Promise((resolve) => regionCanvas.toBlob(resolve, "image/png"));
-        if (navigator.clipboard && window.ClipboardItem && blob) {
-          await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
-          copied = true;
-        }
-      } catch (_err) {
-        copied = false;
-      }
+      saveToInAppClipboard(regionCanvas);
+      copiedPromise = writeCanvasToOSClipboard(regionCanvas);
     }
     if (hasSelection()) {
       doCut();
     } else {
       deleteSelectedElement();
     }
-    setStatus(copied ? t("cutCopiedOk") : t("cutDoneNoClip"));
+    const copied = await copiedPromise;
+    setStatus(copied ? t("cutCopiedOk") : t("copiedInAppOnly"));
   }
 
   // === Expandable Left Tool Rail ===
