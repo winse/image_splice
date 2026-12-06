@@ -1,6 +1,5 @@
 (function initImageSpliceV2() {
-  let savedLang = null;
-  try { savedLang = localStorage.getItem("imagesplice_lang"); } catch (_e) {}
+  let savedLang = null; try { savedLang = localStorage.getItem("imagesplice_lang"); } catch (_e) {}
   let currentLang = savedLang || (navigator.language && navigator.language.toLowerCase().startsWith("zh") ? "zh" : "en");
   if (!I18N[currentLang]) currentLang = "zh";
   let currentDraftId = null;
@@ -23,6 +22,7 @@
   const btnEmptyUpload = document.getElementById("btnEmptyUpload");
 
   const drawer = document.getElementById("v2DraftsDrawer");
+  const drawerBackdrop = document.getElementById("v2DrawerBackdrop");
   const drawerList = document.getElementById("v2DraftsList");
   const btnDrawerClose = document.getElementById("btnV2DrawerClose");
 
@@ -39,6 +39,7 @@
   const helpModal = document.getElementById("v2HelpModal");
   const btnHelpClose = document.getElementById("btnV2HelpClose");
 
+  // Sync seam style globally with v1 cut functions
   window.__v2SeamStyle = "solid";
   if (seamSelect) {
     seamSelect.addEventListener("change", () => {
@@ -47,6 +48,8 @@
     });
   }
 
+  // Expose v2 button enabled state sync
+  const origUpdateButtons = window.updateButtons || updateButtons;
   function syncV2Buttons() {
     const hasImg = Boolean(imageData);
     if (btnCopy) btnCopy.disabled = !hasImg;
@@ -58,6 +61,7 @@
   if (btnSave) observer.observe(btnSave, { attributes: true, attributeFilter: ["disabled"] });
   syncV2Buttons();
 
+  // Bilingual UI application
   function applyI18n() {
     document.documentElement.lang = currentLang === "zh" ? "zh-CN" : "en";
     if (btnLang) btnLang.textContent = currentLang === "zh" ? "中文 | EN" : "EN | 中文";
@@ -73,6 +77,7 @@
       [btnSaveDraft, "saveDraft"],
       [btnUndo, "btnUndo"],
       [btnRedo, "btnRedo"],
+
       [btnSave, "btnSave"],
       [btnEmptyDemo, "emptyDemoBtn"],
       [btnEmptyUpload, "emptyUploadBtn"],
@@ -127,10 +132,10 @@
       try { localStorage.setItem("imagesplice_lang", currentLang); } catch (_e) {}
       applyI18n();
       renderDraftsList();
-      renderTabs();
     });
   }
 
+  // Render composed canvas helper
   function buildComposedCanvas() {
     const tempCanvas = document.createElement("canvas");
     tempCanvas.width = canvas.width;
@@ -152,6 +157,8 @@
     return tempCanvas;
   }
 
+  // Copy PNG to clipboard
+  // Lightweight in-app clipboard fallback for cross-tab paste when OS clipboard is restricted
   let inAppClipboard = null;
 
   function saveToInAppClipboard(canvasEl) {
@@ -165,6 +172,7 @@
     window.__v2InAppClipboard = { width: canvasEl.width, height: canvasEl.height };
   }
 
+  // Safari-safe: construct ClipboardItem synchronously with a Blob Promise inside user gesture
   function writeCanvasToOSClipboard(canvasEl) {
     if (!canvasEl || !navigator.clipboard || !window.ClipboardItem) {
       return Promise.resolve(false);
@@ -212,6 +220,7 @@
   }
   if (btnCopy) btnCopy.addEventListener("click", copyCanvasToClipboard);
 
+  // Programmatic built-in Demo long screenshot (zero external assets)
   function loadBuiltInDemo() {
     const c = document.createElement("canvas");
     c.width = 760;
@@ -220,12 +229,14 @@
     g.fillStyle = "#ffffff";
     g.fillRect(0, 0, c.width, c.height);
 
+    // Header
     g.fillStyle = "#0f172a";
     g.fillRect(0, 0, c.width, 76);
     g.fillStyle = "#ffffff";
     g.font = "bold 22px system-ui, sans-serif";
     g.fillText("ImageSplice Pro v2 — Demo Long Screenshot", 28, 46);
 
+    // Block 1: Useful top info
     g.fillStyle = "#eff6ff";
     g.fillRect(28, 102, 704, 160);
     g.strokeStyle = "#bfdbfe";
@@ -238,6 +249,7 @@
     g.fillText("• Paste (Ctrl/Cmd+V), drag-drop an image, or try this sample.", 48, 178);
     g.fillText("• Annotations below will automatically shift up after you cut the middle.", 48, 210);
 
+    // Block 2: Redundant middle section to cut
     g.fillStyle = "#fef2f2";
     g.fillRect(28, 290, 704, 340);
     g.strokeStyle = "#fca5a5";
@@ -253,6 +265,7 @@
       g.fillText(`[DEBUG 12:0${i}:11] verbose heartbeat log line #${i + 1} (noise to remove)...`, 48, 382 + i * 26);
     }
 
+    // Block 3: Useful bottom result
     g.fillStyle = "#f0fdf4";
     g.fillRect(28, 658, 704, 286);
     g.strokeStyle = "#86efac";
@@ -278,7 +291,6 @@
       });
       numberCounter = 2;
       render();
-      renderTabs();
       setStatus(t("demoLoaded"));
     };
     img.src = c.toDataURL("image/png");
@@ -287,6 +299,7 @@
   if (btnDemo) btnDemo.addEventListener("click", loadBuiltInDemo);
   if (btnEmptyDemo) btnEmptyDemo.addEventListener("click", loadBuiltInDemo);
 
+  // Import image or .isplice.json project
   function loadImageFile(file) {
     if (!file) return;
     if (file.name.endsWith(".json") || file.type === "application/json") {
@@ -308,7 +321,6 @@
     img.onload = () => {
       if (!imageData) loadImageToCanvas(img);
       else appendImageToCanvas(img);
-      renderTabs();
       URL.revokeObjectURL(url);
     };
     img.src = url;
@@ -346,12 +358,10 @@
         ).then((layers) => {
           pastedImages = layers.filter(Boolean);
           render();
-          renderTabs();
           setStatus(t("projectImported"));
         });
       } else {
         render();
-        renderTabs();
         setStatus(t("projectImported"));
       }
     };
@@ -400,6 +410,7 @@
     });
   }
 
+  // Drag & Drop support on canvas-box
   if (canvasBox) {
     canvasBox.addEventListener("dragover", (e) => {
       e.preventDefault();
@@ -416,6 +427,7 @@
     });
   }
 
+  // Drafts Drawer (IndexedDB)
   function toggleDrawer(open) {
     if (!drawer) return;
     const next = typeof open === "boolean" ? open : !drawer.classList.contains("open");
@@ -501,8 +513,10 @@
 
   if (btnDrafts) btnDrafts.addEventListener("click", () => toggleDrawer());
   if (btnDrawerClose) btnDrawerClose.addEventListener("click", () => toggleDrawer(false));
+  if (drawerBackdrop) drawerBackdrop.addEventListener("click", () => toggleDrawer(false));
   if (btnSaveDraft) btnSaveDraft.addEventListener("click", saveCurrentAsDraft);
 
+  // Export Modal (PNG/JPEG/WebP + Size estimate + .isplice.json + Paginated PDF Print)
   function updateExportEstimate() {
     if (!imageData || !exportFormat || !exportQuality || !exportSizeEst) return;
     const fmt = exportFormat.value;
@@ -557,7 +571,7 @@
     btnExportPdf.addEventListener("click", () => {
       if (!imageData) return;
       const composed = buildComposedCanvas();
-      const pageRatio = 1.414;
+      const pageRatio = 1.414; // A4 portrait height/width
       const sliceH = Math.max(400, Math.round(composed.width * pageRatio));
       const pages = [];
       for (let y = 0; y < composed.height; y += sliceH) {
@@ -580,9 +594,11 @@
     });
   }
 
+  // Help / Shortcuts modal
   if (btnHelp) btnHelp.addEventListener("click", () => helpModal && helpModal.classList.add("open"));
   if (btnHelpClose) btnHelpClose.addEventListener("click", () => helpModal && helpModal.classList.remove("open"));
 
+  // Double-click text annotation to edit inline via prompt
   canvas.addEventListener("dblclick", (event) => {
     if (!imageData) return;
     const p = getCanvasPoint(event);
@@ -598,6 +614,8 @@
     }
   });
 
+  // Space + drag panning on canvasBox
+  // Fallback paste: if native paste event has no OS image item, paste from in-app clipboard
   window.addEventListener("paste", (event) => {
     const activeEl = document.activeElement;
     const tag = (activeEl && activeEl.tagName || "").toLowerCase();
@@ -674,6 +692,7 @@
     panStart = null;
   });
 
+
   // === Multi-Tab Image Buffering System (Zero-Copy Instant Switch + Full-Area Click) ===
   const tabBarEl = document.getElementById("v2TabBar");
   let tabSeq = 1;
@@ -712,6 +731,7 @@
     tab.hasImage = Boolean(imageData);
     tab.width = imageData ? canvas.width : 0;
     tab.height = imageData ? canvas.height : 0;
+    // O(1) reference swap — zero pixel buffer cloning while tab is inactive
     tab.imageData = imageData;
     tab.originalData = originalData;
     tab.annotations = annotations;
@@ -827,6 +847,7 @@
     tabBarEl.appendChild(frag);
   }
 
+  // Event delegation on tabBarEl: instant switch on mousedown across the entire tab surface
   if (tabBarEl) {
     tabBarEl.addEventListener("mousedown", (ev) => {
       if (ev.button !== 0) return;
@@ -876,7 +897,7 @@
     if (!target) return;
     saveActiveTabState();
     activeTabId = targetId;
-    renderTabs();
+    renderTabs(); // Instant active visual feedback first
     restoreTabState(target);
   }
 
@@ -1042,6 +1063,7 @@
     if (regionCanvas) {
       window.__v2LastCutRegion = { width: regionCanvas.width, height: regionCanvas.height };
       saveToInAppClipboard(regionCanvas);
+      // Invoke OS clipboard write synchronously within user gesture before awaiting
       copiedPromise = writeCanvasToOSClipboard(regionCanvas);
     }
     if (hasSelection()) {
@@ -1053,24 +1075,25 @@
     setStatus(copied ? t("cutCopiedOk") : t("copiedInAppOnly"));
   }
 
-  // === Expandable Left Tool Rail ===
+
+  // === Photoshop-style 1-Column / 2-Column Left Tool Panel ===
   const toolRailEl = document.getElementById("v2ToolRail");
   const btnToggleRail = document.getElementById("btnV2ToggleRail");
 
-  function setRailExpanded(expanded) {
+  function setRailTwoCol(twoCol) {
     if (!toolRailEl) return;
-    const next = typeof expanded === "boolean" ? expanded : !toolRailEl.classList.contains("expanded");
-    toolRailEl.classList.toggle("expanded", next);
+    const next = typeof twoCol === "boolean" ? twoCol : !toolRailEl.classList.contains("two-col");
+    toolRailEl.classList.toggle("two-col", next);
     if (btnToggleRail) btnToggleRail.setAttribute("aria-expanded", next ? "true" : "false");
-    try { localStorage.setItem("imagesplice_rail_expanded", next ? "1" : "0"); } catch (_e) {}
+    try { localStorage.setItem("imagesplice_rail_twocol", next ? "1" : "0"); } catch (_e) {}
   }
 
   if (btnToggleRail) {
-    btnToggleRail.addEventListener("click", () => setRailExpanded());
+    btnToggleRail.addEventListener("click", () => setRailTwoCol());
   }
   try {
-    if (localStorage.getItem("imagesplice_rail_expanded") === "1") {
-      setRailExpanded(true);
+    if (localStorage.getItem("imagesplice_rail_twocol") === "1") {
+      setRailTwoCol(true);
     }
   } catch (_e) {}
 
