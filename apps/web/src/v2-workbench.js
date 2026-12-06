@@ -1080,11 +1080,21 @@
   const toolRailEl = document.getElementById("v2ToolRail");
   const btnToggleRail = document.getElementById("btnV2ToggleRail");
 
+  function updateRailToggleTitle(isTwoCol) {
+    if (!btnToggleRail) return;
+    btnToggleRail.title = isTwoCol
+      ? (currentLang === "zh" ? "收起为单列工具栏" : "Collapse to 1 column")
+      : (currentLang === "zh" ? "展开为 Photoshop 双列工具栏" : "Expand to 2 columns");
+  }
+
   function setRailTwoCol(twoCol) {
     if (!toolRailEl) return;
     const next = typeof twoCol === "boolean" ? twoCol : !toolRailEl.classList.contains("two-col");
     toolRailEl.classList.toggle("two-col", next);
-    if (btnToggleRail) btnToggleRail.setAttribute("aria-expanded", next ? "true" : "false");
+    if (btnToggleRail) {
+      btnToggleRail.setAttribute("aria-expanded", next ? "true" : "false");
+      updateRailToggleTitle(next);
+    }
     try { localStorage.setItem("imagesplice_rail_twocol", next ? "1" : "0"); } catch (_e) {}
   }
 
@@ -1098,5 +1108,6 @@
   } catch (_e) {}
 
   applyI18n();
+  updateRailToggleTitle(Boolean(toolRailEl && toolRailEl.classList.contains("two-col")));
   renderTabs();
 })();
