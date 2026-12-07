@@ -188,10 +188,6 @@
       cursor: not-allowed;
     }
 
-    .status {
-      display: none;
-    }
-
     .toast-container {
       position: fixed;
       top: 20px;
@@ -481,8 +477,7 @@
     let dragAnnotationOffset = { x: 0, y: 0 };
     let dragPastedImageOffset = { x: 0, y: 0 };
     let numberCounter = 1;
-    let cutRanges = [];
-    let cutRangesX = [];
+    const cuts = { Y: [], X: [] };
     let cutDirection = "Y"; // "Y" 表示水平区间（高度），"X" 表示垂直区间（宽度）
     let cutDirectionLocked = false;
     let dragStartX = null;
@@ -503,24 +498,18 @@
     let lastPointerCanvasPoint = null;
     let hasMovedDuringDrag = false;
     const CUT_GAP_PX = 2;
-    const CUT_GAP_COLOR = "#ffffff";
+    const AXIS_LIMIT = { Y: () => canvas.height, X: () => canvas.width };
 
-    function getCutGapForRangeY(range, canvasHeight) {
-      if (range.y1 <= 0 || range.y2 >= canvasHeight) return 0;
+    function getCutGapForRange(axis, range) {
+      const limit = AXIS_LIMIT[axis]();
+      const a = range.start;
+      const b = range.end;
+      if (a <= 0 || b >= limit) return 0;
       return CUT_GAP_PX;
     }
 
-    function getCutGapForRangeX(range, canvasWidth) {
-      if (range.x1 <= 0 || range.x2 >= canvasWidth) return 0;
-      return CUT_GAP_PX;
-    }
-
-    function totalCutGapY(ranges, canvasHeight) {
-      return ranges.reduce((sum, r) => sum + getCutGapForRangeY(r, canvasHeight), 0);
-    }
-
-    function totalCutGapX(ranges, canvasWidth) {
-      return ranges.reduce((sum, r) => sum + getCutGapForRangeX(r, canvasWidth), 0);
+    function totalCutGap(axis, ranges) {
+      return ranges.reduce((sum, r) => sum + getCutGapForRange(axis, r), 0);
     }
     const MOSAIC_BLOCK = 12;
     const MOSAIC_BLUR_RADIUS = 8;
@@ -538,10 +527,11 @@
     const ZOOM_MAX = 8;
     const ZOOM_STEP = 0.1;
     let zoomScale = 1;
-    const MAX_HISTORY = 30;
+    const MAX_HISTORY = 50;
     const undoStack = [];
     const redoStack = [];
     const pastedImageSourceCache = new Map();
+    const PASTED_IMAGE_CACHE_MAX = 16;
 
     const TOOL_DESCRIPTIONS = {
       range: () => "删除区间选择 - 纵向拖拽删水平条带，横向拖拽删垂直条带，也可选择和移动已添加元素",
@@ -686,27 +676,28 @@
     }
 
     function hasSelection() {
-      return cutRanges.length > 0 || cutRangesX.length > 0;
+      return cuts.Y.length > 0 || cuts.X.length > 0;
     }
 
-    function normalizeRange(yA, yB) {
-      const y1 = Math.max(0, Math.min(yA, yB));
-      const y2 = Math.min(canvas.height, Math.max(yA, yB));
-      const h = Math.max(0, Math.round(y2 - y1));
-      if (h <= 0) return null;
-      return { y1: Math.round(y1), y2: Math.round(y2), h };
+    function normalizeRange(axis, a, b) {
+      const limit = AXIS_LIMIT[axis]();
+      const start = Math.max(0, Math.min(a, b));
+      const end = Math.min(limit, Math.max(a, b));
+      const len = Math.max(0, Math.round(end - start));
+      if (len <= 0) return null;
+      return { start: Math.round(start), end: Math.round(end), length: len };
     }
 
     function mergeRanges(ranges) {
-      if (ranges.length <= 1) return [...ranges];
-      const sorted = [...ranges].sort((a, b) => a.y1 - b.y1);
+      if (ranges.length <= 1) return ranges.map((r) => ({ ...r }));
+      const sorted = [...ranges].sort((a, b) => a.start - b.start);
       const merged = [{ ...sorted[0] }];
       for (let i = 1; i < sorted.length; i++) {
         const cur = sorted[i];
         const last = merged[merged.length - 1];
-        if (cur.y1 <= last.y2) {
-          last.y2 = Math.max(last.y2, cur.y2);
-          last.h = last.y2 - last.y1;
+        if (cur.start <= last.end) {
+          last.end = Math.max(last.end, cur.end);
+          last.length = last.end - last.start;
         } else {
           merged.push({ ...cur });
         }
@@ -721,91 +712,33 @@
     function subtractRange(ranges, sub) {
       const out = [];
       for (const r of ranges) {
-        if (sub.y2 <= r.y1 || sub.y1 >= r.y2) {
+        if (sub.end <= r.start || sub.start >= r.end) {
           out.push({ ...r });
           continue;
         }
-        if (sub.y1 > r.y1) {
-          out.push({ y1: r.y1, y2: sub.y1, h: sub.y1 - r.y1 });
+        if (sub.start > r.start) {
+          out.push({ start: r.start, end: sub.start, length: sub.start - r.start });
         }
-        if (sub.y2 < r.y2) {
-          out.push({ y1: sub.y2, y2: r.y2, h: r.y2 - sub.y2 });
+        if (sub.end < r.end) {
+          out.push({ start: sub.end, end: r.end, length: r.end - sub.end });
         }
       }
-      return out.filter((r) => r.h > 0);
+      return out.filter((r) => r.length > 0);
     }
 
-    function getPreviewRanges() {
-      if (!selecting || dragType !== "range" || cutDirection !== "Y" || !cutDirectionLocked) return cutRanges;
-      const draft = normalizeRange(dragStartY, dragCurrentY);
-      if (!draft) return cutRanges;
-      if (dragMode === "add") return addRange(cutRanges, draft);
-      if (dragMode === "subtract") return subtractRange(cutRanges, draft);
+    function getPreviewRanges(axis) {
+      if (!selecting || dragType !== "range" || cutDirection !== axis || !cutDirectionLocked) {
+        return cuts[axis];
+      }
+      const draft = normalizeRange(axis, axis === "Y" ? dragStartY : dragStartX, axis === "Y" ? dragCurrentY : dragCurrentX);
+      if (!draft) return cuts[axis];
+      if (dragMode === "add") return addRange(cuts[axis], draft);
+      if (dragMode === "subtract") return subtractRange(cuts[axis], draft);
       return [draft];
     }
 
-    function totalSelectedHeight(ranges) {
-      return ranges.reduce((sum, r) => sum + r.h, 0);
-    }
-
-    // 垂直区间删除（X轴）相关函数
-    function normalizeRangeX(xA, xB) {
-      const x1 = Math.max(0, Math.min(xA, xB));
-      const x2 = Math.min(canvas.width, Math.max(xA, xB));
-      const w = Math.max(0, Math.round(x2 - x1));
-      if (w <= 0) return null;
-      return { x1: Math.round(x1), x2: Math.round(x2), w };
-    }
-
-    function mergeRangesX(ranges) {
-      if (ranges.length <= 1) return [...ranges];
-      const sorted = [...ranges].sort((a, b) => a.x1 - b.x1);
-      const merged = [{ ...sorted[0] }];
-      for (let i = 1; i < sorted.length; i++) {
-        const cur = sorted[i];
-        const last = merged[merged.length - 1];
-        if (cur.x1 <= last.x2) {
-          last.x2 = Math.max(last.x2, cur.x2);
-          last.w = last.x2 - last.x1;
-        } else {
-          merged.push({ ...cur });
-        }
-      }
-      return merged;
-    }
-
-    function addRangeX(ranges, range) {
-      return mergeRangesX([...ranges, { ...range }]);
-    }
-
-    function subtractRangeX(ranges, sub) {
-      const out = [];
-      for (const r of ranges) {
-        if (sub.x2 <= r.x1 || sub.x1 >= r.x2) {
-          out.push({ ...r });
-          continue;
-        }
-        if (sub.x1 > r.x1) {
-          out.push({ x1: r.x1, x2: sub.x1, w: sub.x1 - r.x1 });
-        }
-        if (sub.x2 < r.x2) {
-          out.push({ x1: sub.x2, x2: r.x2, w: r.x2 - sub.x2 });
-        }
-      }
-      return out.filter((r) => r.w > 0);
-    }
-
-    function getPreviewRangesX() {
-      if (!selecting || dragType !== "range" || cutDirection !== "X" || !cutDirectionLocked) return cutRangesX;
-      const draft = normalizeRangeX(dragStartX, dragCurrentX);
-      if (!draft) return cutRangesX;
-      if (dragMode === "add") return addRangeX(cutRangesX, draft);
-      if (dragMode === "subtract") return subtractRangeX(cutRangesX, draft);
-      return [draft];
-    }
-
-    function totalSelectedWidth(ranges) {
-      return ranges.reduce((sum, r) => sum + r.w, 0);
+    function totalSelectedLength(ranges) {
+      return ranges.reduce((sum, r) => sum + r.length, 0);
     }
 
     function modeText(mode) {
@@ -822,8 +755,8 @@
       dragStartX = null;
       dragCurrentX = null;
       dragMode = "replace";
-      cutRanges = [];
-      cutRangesX = [];
+      cuts.Y = [];
+      cuts.X = [];
       cutDirection = "Y";
       cutDirectionLocked = false;
       mosaicStart = null;
@@ -904,10 +837,88 @@
       if (!imageData) return;
       canvas.style.width = `${Math.round(canvas.width * zoomScale)}px`;
       canvas.style.height = `${Math.round(canvas.height * zoomScale)}px`;
+      invalidateCanvasRect();
+      invalidateBaseCache();
     }
 
     function syncCanvasDisplaySize() {
       applyCanvasZoom();
+    }
+
+    let renderScheduled = false;
+    function scheduleRender() {
+      if (renderScheduled) return;
+      renderScheduled = true;
+      requestAnimationFrame(() => {
+        renderScheduled = false;
+        render();
+      });
+    }
+
+    let scheduleMetricsPending = false;
+    function scheduleMetrics() {
+      if (scheduleMetricsPending) return;
+      scheduleMetricsPending = true;
+      requestAnimationFrame(() => {
+        scheduleMetricsPending = false;
+        updateMetrics();
+      });
+    }
+
+    let scheduleButtonsPending = false;
+    function scheduleButtons() {
+      if (scheduleButtonsPending) return;
+      scheduleButtonsPending = true;
+      requestAnimationFrame(() => {
+        scheduleButtonsPending = false;
+        updateButtons();
+      });
+    }
+
+    let cachedCanvasRect = null;
+    function invalidateCanvasRect() {
+      cachedCanvasRect = null;
+    }
+
+    function getCachedCanvasRect() {
+      if (!cachedCanvasRect) cachedCanvasRect = canvas.getBoundingClientRect();
+      return cachedCanvasRect;
+    }
+
+    let baseLayerCanvas = null;
+    let baseLayerCacheKey = null;
+    let pastedImagesVersion = 0;
+    function invalidateBaseCache() {
+      baseLayerCanvas = null;
+      baseLayerCacheKey = null;
+    }
+    function bumpPastedImagesVersion() {
+      pastedImagesVersion++;
+      invalidateBaseCache();
+    }
+
+    function touchPastedImageCache(src) {
+      const existing = pastedImageSourceCache.get(src);
+      if (existing) {
+        existing.refs = (existing.refs || 0) + 1;
+        existing.lastUsed = Date.now();
+        return;
+      }
+      pastedImageSourceCache.set(src, { refs: 1, lastUsed: Date.now() });
+      if (pastedImageSourceCache.size > PASTED_IMAGE_CACHE_MAX) {
+        const entries = [...pastedImageSourceCache.entries()];
+        entries.sort((a, b) => a[1].lastUsed - b[1].lastUsed);
+        while (pastedImageSourceCache.size > PASTED_IMAGE_CACHE_MAX) {
+          const [key] = entries.shift();
+          pastedImageSourceCache.delete(key);
+        }
+      }
+    }
+
+    function releasePastedImageCache(src) {
+      const entry = pastedImageSourceCache.get(src);
+      if (!entry) return;
+      entry.refs = Math.max(0, (entry.refs || 1) - 1);
     }
 
     function cloneImageData(src) {
@@ -918,34 +929,110 @@
       return src.map((item) => ({ ...item }));
     }
 
-    function applyImageData(nextState) {
-      const { data, anns, layers, counter } = nextState;
+    function imageDataToBlob(data) {
+      const tmp = document.createElement("canvas");
+      tmp.width = data.width;
+      tmp.height = data.height;
+      tmp.getContext("2d").putImageData(data, 0, 0);
+      return new Promise((resolve) => {
+        if (tmp.toBlob) {
+          tmp.toBlob((b) => resolve(b), "image/png");
+        } else {
+          resolve(null);
+        }
+      });
+    }
+
+    function blobToImageData(blob, width, height) {
+      return new Promise((resolve, reject) => {
+        if (!blob) {
+          resolve(new ImageData(width, height));
+          return;
+        }
+        const url = URL.createObjectURL(blob);
+        const img = new Image();
+        img.onload = () => {
+          const tmp = document.createElement("canvas");
+          tmp.width = width;
+          tmp.height = height;
+          const tctx = tmp.getContext("2d");
+          tctx.drawImage(img, 0, 0, width, height);
+          URL.revokeObjectURL(url);
+          resolve(tctx.getImageData(0, 0, width, height));
+        };
+        img.onerror = (e) => {
+          URL.revokeObjectURL(url);
+          reject(e);
+        };
+        img.src = url;
+      });
+    }
+
+    function captureCurrentState() {
+      return {
+        anns: structuredClone(annotations),
+        layers: clonePastedImages(pastedImages),
+        counter: numberCounter
+      };
+    }
+
+    async function buildUndoSnapshot() {
+      const blob = await imageDataToBlob(imageData);
+      return {
+        blob,
+        width: imageData.width,
+        height: imageData.height,
+        anns: structuredClone(annotations),
+        layers: clonePastedImages(pastedImages),
+        counter: numberCounter
+      };
+    }
+
+    async function restoreFromSnapshot(snap) {
+      const data = await blobToImageData(snap.blob, snap.width, snap.height);
       canvas.width = data.width;
       canvas.height = data.height;
       syncCanvasDisplaySize();
-      imageData = cloneImageData(data);
-      annotations = JSON.parse(JSON.stringify(anns || []));
-      pastedImages = clonePastedImages(layers || []);
+      imageData = data;
+      annotations = structuredClone(snap.anns || []);
+      pastedImages = clonePastedImages(snap.layers || []);
+      numberCounter = snap.counter || 1;
+    }
+
+    async function applyImageState(nextState) {
+      if (nextState.blob) {
+        await restoreFromSnapshot(nextState);
+      } else if (nextState.data) {
+        canvas.width = nextState.data.width;
+        canvas.height = nextState.data.height;
+        syncCanvasDisplaySize();
+        imageData = cloneImageData(nextState.data);
+      }
+      annotations = structuredClone(nextState.anns || annotations || []);
+      pastedImages = clonePastedImages(nextState.layers || pastedImages || []);
       clearSelectedElement();
       draggingAnnotation = null;
       draggingPastedImage = null;
-      numberCounter = counter || 1;
+      numberCounter = nextState.counter || 1;
       if (numberAnnotationInput) numberAnnotationInput.value = numberCounter;
       clearSelection();
-      render();
+      invalidateBaseCache();
+      scheduleRender();
     }
 
     function pushUndoState() {
       if (!imageData) return;
-      undoStack.push({
-        data: cloneImageData(imageData),
-        anns: JSON.parse(JSON.stringify(annotations)),
-        layers: clonePastedImages(pastedImages),
-        counter: numberCounter
+      const snap = captureCurrentState();
+      const blobPromise = imageDataToBlob(imageData);
+      blobPromise.then((blob) => {
+        snap.blob = blob;
+        snap.width = imageData.width;
+        snap.height = imageData.height;
+        undoStack.push(snap);
+        while (undoStack.length > MAX_HISTORY) undoStack.shift();
+        redoStack.length = 0;
+        updateButtons();
       });
-      if (undoStack.length > MAX_HISTORY) undoStack.shift();
-      redoStack.length = 0;
-      updateButtons();
     }
 
     function clearHistory() {
@@ -954,65 +1041,82 @@
       updateButtons();
     }
 
+    const metricsCache = new Map();
+    function setMetric(key, text) {
+      const prev = metricsCache.get(key);
+      if (prev === text) return;
+      metricsCache.set(key, text);
+      let span = metricsEl.querySelector(`[data-key="${key}"]`);
+      if (!span) {
+        span = document.createElement("span");
+        span.setAttribute("data-key", key);
+        metricsEl.appendChild(span);
+      }
+      span.textContent = text;
+    }
+
+    function clearMetricsCache() {
+      metricsCache.clear();
+      metricsEl.innerHTML = "";
+    }
+
     function updateMetrics() {
       if (!imageData) {
-        metricsEl.innerHTML = "";
+        clearMetricsCache();
         return;
       }
-      const parts = [
-        `<span>宽度: ${canvas.width}px</span>`,
-        `<span>高度: ${canvas.height}px</span>`
-      ];
+      const wanted = new Map();
+      wanted.set("size", `宽度: ${canvas.width}px | 高度: ${canvas.height}px`);
       if (pastedImages.length > 0) {
-        parts.push(`<span>追加图片: ${pastedImages.length} 张</span>`);
+        wanted.set("layers", `追加图片: ${pastedImages.length} 张`);
       }
-      const ranges = getPreviewRanges();
-      if (ranges.length > 0) {
-        parts.push(`<span>水平条带: ${ranges.length} 段</span>`);
-        parts.push(`<span>将删除总高度: ${totalSelectedHeight(ranges)}px</span>`);
+      const rangesY = getPreviewRanges("Y");
+      if (rangesY.length > 0) {
+        wanted.set("rangesY", `水平条带: ${rangesY.length} 段 | 将删除总高度: ${totalSelectedLength(rangesY)}px`);
       }
-      const rangesX = getPreviewRangesX();
+      const rangesX = getPreviewRanges("X");
       if (rangesX.length > 0) {
-        parts.push(`<span>垂直条带: ${rangesX.length} 段</span>`);
-        parts.push(`<span>将删除总宽度: ${totalSelectedWidth(rangesX)}px</span>`);
+        wanted.set("rangesX", `垂直条带: ${rangesX.length} 段 | 将删除总宽度: ${totalSelectedLength(rangesX)}px`);
       }
-      if (selecting && dragType === "range" && cutDirectionLocked && cutDirection === "X") {
-        parts.push(`<span>方向: 垂直条带</span>`);
-      } else if (selecting && dragType === "range" && cutDirectionLocked && cutDirection === "Y") {
-        parts.push(`<span>方向: 水平条带</span>`);
+      if (selecting && dragType === "range" && cutDirectionLocked) {
+        wanted.set("direction", `方向: ${cutDirection === "X" ? "垂直条带" : "水平条带"}`);
       }
-      parts.push(`<span>缩放: ${(zoomScale * 100).toFixed(0)}%</span>`);
+      wanted.set("zoom", `缩放: ${(zoomScale * 100).toFixed(0)}%`);
       if (selecting) {
         if (dragType === "range") {
-          parts.push(`<span>当前模式: ${modeText(dragMode)}</span>`);
+          wanted.set("dragMode", `当前模式: ${modeText(dragMode)}`);
         } else if (dragType === "mosaic") {
           const rect = normalizeRect(mosaicStart, mosaicCurrent);
-          if (rect) {
-            parts.push(`<span>马赛克区域: ${rect.w} x ${rect.h}px</span>`);
-          }
+          if (rect) wanted.set("dragInfo", `马赛克区域: ${rect.w} x ${rect.h}px`);
         } else if (dragType === "arrow" && arrowStart && arrowCurrent) {
-          parts.push(`<span>箭头长度: ${Math.round(Math.hypot(arrowCurrent.x - arrowStart.x, arrowCurrent.y - arrowStart.y))}px</span>`);
+          wanted.set("dragInfo", `箭头长度: ${Math.round(Math.hypot(arrowCurrent.x - arrowStart.x, arrowCurrent.y - arrowStart.y))}px`);
         } else if (dragType === "line" && lineStart && lineCurrent) {
           const lineEnd = getPreviewLineEnd();
-          parts.push(`<span>线段长度: ${Math.round(Math.hypot(lineEnd.x - lineStart.x, lineEnd.y - lineStart.y))}px</span>`);
+          wanted.set("dragInfo", `线段长度: ${Math.round(Math.hypot(lineEnd.x - lineStart.x, lineEnd.y - lineStart.y))}px`);
         } else if (dragType === "rect" && rectStart && rectCurrent) {
           const rect = normalizeRect(rectStart, rectCurrent);
-          if (rect) {
-            parts.push(`<span>矩形尺寸: ${rect.w} x ${rect.h}px</span>`);
-          }
+          if (rect) wanted.set("dragInfo", `矩形尺寸: ${rect.w} x ${rect.h}px`);
         } else if (dragType === "circle" && circleStart && circleCurrent) {
-          const radius = Math.round(Math.hypot(circleCurrent.x - circleStart.x, circleCurrent.y - circleStart.y));
-          parts.push(`<span>圆半径: ${radius}px</span>`);
+          wanted.set("dragInfo", `圆半径: ${Math.round(Math.hypot(circleCurrent.x - circleStart.x, circleCurrent.y - circleStart.y))}px`);
         }
       }
       const selectedElement = getSelectedElement();
       if (selectedElement) {
-        parts.push(`<span>已选中: ${getElementLabel(selectedElement)}</span>`);
-        parts.push(`<span>${describeSelectedElement(selectedElement)}</span>`);
+        wanted.set("selected", `已选中: ${getElementLabel(selectedElement)} | ${describeSelectedElement(selectedElement)}`);
       }
       const desc = TOOL_DESCRIPTIONS[currentTool] ? TOOL_DESCRIPTIONS[currentTool]() : getToolName(currentTool);
-      parts.push(`<span>当前工具: ${desc}</span>`);
-      metricsEl.innerHTML = parts.join("");
+      wanted.set("tool", `当前工具: ${desc}`);
+
+      for (const key of [...metricsCache.keys()]) {
+        if (!wanted.has(key)) {
+          const el = metricsEl.querySelector(`[data-key="${key}"]`);
+          if (el) el.remove();
+          metricsCache.delete(key);
+        }
+      }
+      for (const [key, text] of wanted) {
+        setMetric(key, text);
+      }
     }
 
 
@@ -1056,7 +1160,8 @@
       const tctx = tempCanvas.getContext("2d");
       tctx.drawImage(img, 0, 0, tempCanvas.width, tempCanvas.height);
       const src = tempCanvas.toDataURL("image/png");
-      pastedImageSourceCache.set(src, tempCanvas);
+      touchPastedImageCache(src);
+      pastedImageSourceCache.set(src, { canvas: tempCanvas, refs: 1, lastUsed: Date.now() });
       return {
         src,
         width: tempCanvas.width,
@@ -1065,11 +1170,14 @@
     }
 
     function getPastedImageSource(layer) {
-      return pastedImageSourceCache.get(layer.src) || null;
+      const entry = pastedImageSourceCache.get(layer.src);
+      if (!entry) return null;
+      entry.lastUsed = Date.now();
+      return entry.canvas || null;
     }
 
     function getCanvasPointFromClient(clientX, clientY) {
-      const rect = canvas.getBoundingClientRect();
+      const rect = getCachedCanvasRect();
       const scaleX = canvas.width / rect.width;
       const scaleY = canvas.height / rect.height;
       return {
@@ -1083,7 +1191,7 @@
         lastPointerCanvasPoint = null;
         return;
       }
-      const rect = canvas.getBoundingClientRect();
+      const rect = getCachedCanvasRect();
       const inside = clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom;
       lastPointerCanvasPoint = inside ? getCanvasPointFromClient(clientX, clientY) : null;
     }
@@ -1096,35 +1204,48 @@
 
     function getImageDataContentBounds(src) {
       const { width, height, data } = src;
-      let top = 0;
-      let bottom = height - 1;
-      let left = 0;
-      let right = width - 1;
+      let top = -1;
+      let bottom = -1;
+      let left = width;
+      let right = -1;
+      const rowHasContent = new Uint8Array(height);
 
-      topLoop: for (; top < height; top++) {
+      for (let y = 0; y < height; y++) {
+        const rowBase = y * width * 4;
+        let has = 0;
         for (let x = 0; x < width; x++) {
-          if (!isEmptyContentPixel(data, (top * width + x) * 4)) break topLoop;
+          const idx = rowBase + x * 4;
+          if (!isEmptyContentPixel(data, idx)) {
+            has = 1;
+            if (x < left) left = x;
+            if (x > right) right = x;
+          }
         }
-      }
-      bottomLoop: for (; bottom >= top; bottom--) {
-        for (let x = 0; x < width; x++) {
-          if (!isEmptyContentPixel(data, (bottom * width + x) * 4)) break bottomLoop;
-        }
-      }
-      leftLoop: for (; left < width; left++) {
-        for (let y = top; y <= bottom; y++) {
-          if (!isEmptyContentPixel(data, (y * width + left) * 4)) break leftLoop;
-        }
-      }
-      rightLoop: for (; right >= left; right--) {
-        for (let y = top; y <= bottom; y++) {
-          if (!isEmptyContentPixel(data, (y * width + right) * 4)) break rightLoop;
+        if (has) {
+          rowHasContent[y] = 1;
+          if (top === -1) top = y;
+          bottom = y;
         }
       }
 
-      if (top > bottom || left > right) {
+      if (top === -1 || right < left) {
         return { x: 0, y: 0, w: width, h: height };
       }
+
+      let refinedLeft = left;
+      let refinedRight = right;
+      for (let y = top; y <= bottom; y++) {
+        if (!rowHasContent[y]) continue;
+        const rowBase = y * width * 4;
+        for (let x = 0; x < refinedLeft; x++) {
+          if (!isEmptyContentPixel(data, rowBase + x * 4)) { refinedLeft = x; break; }
+        }
+        for (let x = width - 1; x > refinedRight; x--) {
+          if (!isEmptyContentPixel(data, rowBase + x * 4)) { refinedRight = x; break; }
+        }
+        if (refinedLeft === 0 && refinedRight === width - 1) break;
+      }
+
       return { x: left, y: top, w: right - left + 1, h: bottom - top + 1 };
     }
 
@@ -1172,19 +1293,22 @@
       };
     }
 
+    function imageDataToCanvas(src) {
+      const c = document.createElement("canvas");
+      c.width = src.width;
+      c.height = src.height;
+      c.getContext("2d").putImageData(src, 0, 0);
+      return c;
+    }
+
     function cropImageData(src, x, y, w, h) {
-      const dst = new ImageData(w, h);
-      for (let row = 0; row < h; row++) {
-        for (let col = 0; col < w; col++) {
-          const srcIdx = ((y + row) * src.width + (x + col)) * 4;
-          const dstIdx = (row * w + col) * 4;
-          dst.data[dstIdx] = src.data[srcIdx];
-          dst.data[dstIdx + 1] = src.data[srcIdx + 1];
-          dst.data[dstIdx + 2] = src.data[srcIdx + 2];
-          dst.data[dstIdx + 3] = src.data[srcIdx + 3];
-        }
-      }
-      return dst;
+      const srcCanvas = imageDataToCanvas(src);
+      const dstCanvas = document.createElement("canvas");
+      dstCanvas.width = w;
+      dstCanvas.height = h;
+      const dctx = dstCanvas.getContext("2d");
+      dctx.drawImage(srcCanvas, x, y, w, h, 0, 0, w, h);
+      return dctx.getImageData(0, 0, w, h);
     }
 
     function offsetContentBy(dx, dy) {
@@ -1253,6 +1377,7 @@
       canvas.height = tempCanvas.height;
       imageData = tctx.getImageData(0, 0, tempCanvas.width, tempCanvas.height);
       syncCanvasDisplaySize();
+      invalidateBaseCache();
     }
 
     function syncCanvasToContentLive() {
@@ -1297,8 +1422,9 @@
       setSelectedElement("pastedImage", layer);
       clearSelection();
       fitCanvasToContent();
+      bumpPastedImagesVersion();
       setStatus(`已追加图片: ${snapshot.width} x ${snapshot.height}，放置在 x=${layer.x}, y=${layer.y}`);
-      render();
+      scheduleRender();
     }
 
     function getAnnotationBounds(ann) {
@@ -1382,6 +1508,7 @@
       pastedImages = [];
       clearSelectedElement();
       draggingPastedImage = null;
+      bumpPastedImagesVersion();
     }
 
     function drawPastedImageSelection(layer) {
@@ -1620,14 +1747,14 @@
         syncCanvasToContentLive();
         setStatus(`追加图片位置已更新: x=${Math.round(draggingPastedImage.x)}, y=${Math.round(draggingPastedImage.y)}`);
         draggingPastedImage = null;
-        render();
+        scheduleRender();
         return true;
       }
       if (draggingAnnotation) {
         syncCanvasToContentLive();
         setStatus(`${getElementLabel({ kind: "annotation", item: draggingAnnotation })}位置已更新`);
         draggingAnnotation = null;
-        render();
+        scheduleRender();
         return true;
       }
       return false;
@@ -1638,14 +1765,16 @@
       if (!target) return false;
       pushUndoState();
       if (target.kind === "pastedImage") {
+        releasePastedImageCache(target.item.src);
         pastedImages = pastedImages.filter((item) => item !== target.item);
+        bumpPastedImagesVersion();
       } else {
         annotations = annotations.filter((item) => item !== target.item);
       }
       clearSelectedElement();
       fitCanvasToContent();
       setStatus(`已删除选中的${getElementLabel(target)}`);
-      render();
+      scheduleRender();
       return true;
     }
 
@@ -1678,31 +1807,31 @@
     }
 
     function drawSelectionOverlay() {
-      const ranges = getPreviewRanges();
-      if (ranges.length > 0) {
-        for (const r of ranges) {
+      const rangesY = getPreviewRanges("Y");
+      if (rangesY.length > 0) {
+        for (const r of rangesY) {
           ctx.save();
           ctx.fillStyle = "rgba(189,45,45,0.22)";
           ctx.strokeStyle = "rgba(189,45,45,0.9)";
           ctx.lineWidth = 2;
-          ctx.fillRect(0, r.y1, canvas.width, r.h);
-          if (r.h >= 2) {
-            ctx.strokeRect(1, r.y1 + 1, canvas.width - 2, r.h - 2);
+          ctx.fillRect(0, r.start, canvas.width, r.length);
+          if (r.length >= 2) {
+            ctx.strokeRect(1, r.start + 1, canvas.width - 2, r.length - 2);
           }
           ctx.restore();
         }
       }
 
-      const rangesX = getPreviewRangesX();
+      const rangesX = getPreviewRanges("X");
       if (rangesX.length > 0) {
         for (const r of rangesX) {
           ctx.save();
           ctx.fillStyle = "rgba(189,45,45,0.22)";
           ctx.strokeStyle = "rgba(189,45,45,0.9)";
           ctx.lineWidth = 2;
-          ctx.fillRect(r.x1, 0, r.w, canvas.height);
-          if (r.w >= 2) {
-            ctx.strokeRect(r.x1 + 1, 1, r.w - 2, canvas.height - 2);
+          ctx.fillRect(r.start, 0, r.length, canvas.height);
+          if (r.length >= 2) {
+            ctx.strokeRect(r.start + 1, 1, r.length - 2, canvas.height - 2);
           }
           ctx.restore();
         }
@@ -1872,6 +2001,22 @@
       pCtx.restore();
     }
 
+    const ANNOTATION_DRAWERS = {
+      arrow: (pCtx, ann) => drawArrow(pCtx, ann.from, ann.to, ann),
+      line: (pCtx, ann) => drawLine(pCtx, ann.from, ann.to, ann),
+      rect: (pCtx, ann) => drawRect(pCtx, ann.from, ann.to, ann),
+      circle: (pCtx, ann) => drawCircle(pCtx, ann.from, ann.to, ann),
+      number: (pCtx, ann) => drawNumber(pCtx, ann.pos, ann.val, ann.color, ann.size),
+      text: (pCtx, ann) => drawText(pCtx, ann.pos, ann.val, ann.color, ann.size)
+    };
+
+    function drawAllAnnotations(pCtx, anns) {
+      for (const ann of anns) {
+        const drawer = ANNOTATION_DRAWERS[ann.type];
+        if (drawer) drawer(pCtx, ann);
+      }
+    }
+
     // 将箭头添加到注解层
 
     function drawArrowOnImage(from, to) {
@@ -1939,54 +2084,43 @@
         if (!source) continue;
         tctx.drawImage(source, layer.x, layer.y, layer.width, layer.height);
       }
-      for (const ann of annotations) {
-        if (ann.type === "arrow") {
-          drawArrow(tctx, ann.from, ann.to, ann);
-        } else if (ann.type === "line") {
-          drawLine(tctx, ann.from, ann.to, ann);
-        } else if (ann.type === "rect") {
-          drawRect(tctx, ann.from, ann.to, ann);
-        } else if (ann.type === "circle") {
-          drawCircle(tctx, ann.from, ann.to, ann);
-        } else if (ann.type === "number") {
-          drawNumber(tctx, ann.pos, ann.val, ann.color, ann.size);
-        } else if (ann.type === "text") {
-          drawText(tctx, ann.pos, ann.val, ann.color, ann.size);
-        }
-      }
+      drawAllAnnotations(tctx, annotations);
       return tempCanvas.toDataURL("image/png");
+    }
+
+    function rebuildBaseCache() {
+      if (!imageData) {
+        baseLayerCanvas = null;
+        baseLayerCacheKey = null;
+        return;
+      }
+      const key = `${imageData.width}x${imageData.height}:${pastedImagesVersion}`;
+      if (baseLayerCanvas && baseLayerCacheKey === key) return;
+      const cache = document.createElement("canvas");
+      cache.width = canvas.width;
+      cache.height = canvas.height;
+      const cctx = cache.getContext("2d");
+      cctx.putImageData(imageData, 0, 0);
+      for (const layer of pastedImages) {
+        const source = getPastedImageSource(layer);
+        if (source) cctx.drawImage(source, layer.x, layer.y, layer.width, layer.height);
+      }
+      baseLayerCanvas = cache;
+      baseLayerCacheKey = key;
     }
 
     function renderBaseImage() {
       if (!imageData) return;
-      ctx.putImageData(imageData, 0, 0);
-      for (const layer of pastedImages) {
-        const source = getPastedImageSource(layer);
-        if (source) {
-          ctx.drawImage(source, layer.x, layer.y, layer.width, layer.height);
-        }
-      }
+      rebuildBaseCache();
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      if (baseLayerCanvas) ctx.drawImage(baseLayerCanvas, 0, 0);
     }
 
     function renderAnnotationsOnly() {
       if (!imageData) return;
       applyCanvasZoom();
       renderBaseImage();
-      for (const ann of annotations) {
-        if (ann.type === "arrow") {
-          drawArrow(ctx, ann.from, ann.to, ann);
-        } else if (ann.type === "line") {
-          drawLine(ctx, ann.from, ann.to, ann);
-        } else if (ann.type === "rect") {
-          drawRect(ctx, ann.from, ann.to, ann);
-        } else if (ann.type === "circle") {
-          drawCircle(ctx, ann.from, ann.to, ann);
-        } else if (ann.type === "number") {
-          drawNumber(ctx, ann.pos, ann.val, ann.color, ann.size);
-        } else if (ann.type === "text") {
-          drawText(ctx, ann.pos, ann.val, ann.color, ann.size);
-        }
-      }
+      drawAllAnnotations(ctx, annotations);
       for (const layer of pastedImages) {
         if (isSelectedElement("pastedImage", layer)) {
           drawPastedImageSelection(layer);
@@ -2022,21 +2156,7 @@
       empty.hidden = true;
       applyCanvasZoom();
       renderBaseImage();
-      for (const ann of annotations) {
-        if (ann.type === "arrow") {
-          drawArrow(ctx, ann.from, ann.to, ann);
-        } else if (ann.type === "line") {
-          drawLine(ctx, ann.from, ann.to, ann);
-        } else if (ann.type === "rect") {
-          drawRect(ctx, ann.from, ann.to, ann);
-        } else if (ann.type === "circle") {
-          drawCircle(ctx, ann.from, ann.to, ann);
-        } else if (ann.type === "number") {
-          drawNumber(ctx, ann.pos, ann.val, ann.color, ann.size);
-        } else if (ann.type === "text") {
-          drawText(ctx, ann.pos, ann.val, ann.color, ann.size);
-        }
-      }
+      drawAllAnnotations(ctx, annotations);
       for (const layer of pastedImages) {
         if (isSelectedElement("pastedImage", layer)) {
           drawPastedImageSelection(layer);
@@ -2059,8 +2179,8 @@
         }
       }
       drawSelectionOverlay();
-      updateButtons();
-      updateMetrics();
+      scheduleButtons();
+      scheduleMetrics();
     }
 
     function findAnnotationAt(p) {
@@ -2125,7 +2245,6 @@
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.drawImage(img, 0, 0);
       imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-      fitCanvasToContent();
       originalData = cloneImageData(imageData);
       zoomScale = 1;
       annotations = [];
@@ -2136,8 +2255,9 @@
       numberCounter = 1;
       clearSelection();
       clearHistory();
+      invalidateBaseCache();
       setStatus(`图片已载入: ${canvas.width} x ${canvas.height}`);
-      render();
+      scheduleRender();
     }
 
     async function handlePaste(event) {
@@ -2161,6 +2281,7 @@
               const tctx = tempCanvas.getContext('2d');
               tctx.drawImage(img, 0, 0, tempCanvas.width, tempCanvas.height);
               const dataUrl = tempCanvas.toDataURL();
+              URL.revokeObjectURL(url);
               img.src = dataUrl;
               img.onload = () => {
                 if (imageData) {
@@ -2192,7 +2313,7 @@
     }
 
     function getCanvasY(event) {
-      const rect = canvas.getBoundingClientRect();
+      const rect = getCachedCanvasRect();
       const scaleY = canvas.height / rect.height;
       return (event.clientY - rect.top) * scaleY;
     }
@@ -2207,20 +2328,20 @@
       tempCanvas.height = canvas.height;
       const tctx = tempCanvas.getContext("2d");
       tctx.putImageData(imageData, 0, 0);
-      for (let y = rect.y; y < rect.y + rect.h; y += blockSize) {
-        for (let x = rect.x; x < rect.x + rect.w; x += blockSize) {
-          const bw = Math.min(blockSize, rect.x + rect.w - x);
-          const bh = Math.min(blockSize, rect.y + rect.h - y);
-          const blockData = tctx.getImageData(x, y, bw, bh).data;
-          let r = 0, g = 0, b = 0, count = 0;
-          for (let i = 0; i < blockData.length; i += 4) {
-            r += blockData[i]; g += blockData[i + 1]; b += blockData[i + 2];
-            count++;
-          }
-          tctx.fillStyle = `rgb(${Math.round(r / count)}, ${Math.round(g / count)}, ${Math.round(b / count)})`;
-          tctx.fillRect(x, y, bw, bh);
-        }
-      }
+
+      const blocksX = Math.max(1, Math.ceil(rect.w / blockSize));
+      const blocksY = Math.max(1, Math.ceil(rect.h / blockSize));
+      const small = document.createElement("canvas");
+      small.width = blocksX;
+      small.height = blocksY;
+      const sctx = small.getContext("2d");
+      sctx.imageSmoothingEnabled = true;
+      sctx.drawImage(tempCanvas, rect.x, rect.y, rect.w, rect.h, 0, 0, blocksX, blocksY);
+
+      tctx.imageSmoothingEnabled = false;
+      tctx.drawImage(small, 0, 0, blocksX, blocksY, rect.x, rect.y, rect.w, rect.h);
+      tctx.imageSmoothingEnabled = true;
+
       return tctx.getImageData(0, 0, canvas.width, canvas.height);
     }
 
@@ -2245,19 +2366,17 @@
       if (!imageData) return;
       updatePointerCanvasPoint(e.clientX, e.clientY);
       const p = getCanvasPoint(e);
-      
-      // 如果按住 Alt 键，忽略任何已添加元素（如粘贴的图片、注解），强制进行删除区间拖拽选取
+      lastHoverKey = null;
+
       const hit = e.altKey ? null : findElementAt(p);
       hasMovedDuringDrag = false;
       if (hit && startDraggingElement(hit, p)) {
-        render();
+        scheduleRender();
         return;
       }
       clearSelectedElement();
 
       selecting = true;
-      
-      // 如果按住 Alt 键，即使当前是其他工具，也强制切换为 "range" (区间删除选择) 工具进行选取
       const activeTool = e.altKey ? "range" : currentTool;
       dragType = activeTool;
 
@@ -2284,7 +2403,7 @@
         numberAnnotationInput.value = numberCounter;
         selecting = false;
         setStatus(`已添加数字 ${numVal}`);
-        render();
+        scheduleRender();
         return;
       } else if (activeTool === "text") {
         pushUndoState();
@@ -2292,7 +2411,7 @@
         drawTextOnImage(p, textVal);
         selecting = false;
         setStatus(`已添加文字`);
-        render();
+        scheduleRender();
         return;
       } else {
         dragType = "range";
@@ -2310,9 +2429,23 @@
           dragMode = "replace";
         }
       }
-      render();
-      updateButtons();
+      scheduleRender();
+      scheduleButtons();
     });
+
+    let lastHoverKey = null;
+    function shouldHitTest(e, p) {
+      if (selecting) return true;
+      if (e.altKey) return lastHoverKey !== "alt-none";
+      const dx = p.x - (lastHoverCheckPoint?.x ?? -9999);
+      const dy = p.y - (lastHoverCheckPoint?.y ?? -9999);
+      if (lastHoverKey === null || (dx * dx + dy * dy) >= 16) {
+        lastHoverCheckPoint = p;
+        return true;
+      }
+      return false;
+    }
+    let lastHoverCheckPoint = null;
 
     window.addEventListener("mousemove", (e) => {
       if (!imageData) return;
@@ -2321,37 +2454,37 @@
       const p = getCanvasPoint(e);
 
       if (moveDraggingElement(p)) {
-        renderAnnotationsOnly();
+        scheduleRender();
         return;
       }
 
-      // 更新鼠标指针样式
       if (!selecting) {
-        const hit = e.altKey ? null : findElementAt(p);
-        if (hit && hit.handle) {
-          const cursors = {
-            nw: "nwse-resize",
-            ne: "nesw-resize",
-            sw: "nesw-resize",
-            se: "nwse-resize",
-            n: "ns-resize",
-            s: "ns-resize",
-            w: "ew-resize",
-            e: "ew-resize",
-            from: "crosshair",
-            to: "crosshair"
-          };
-          canvas.style.cursor = cursors[hit.handle] || "default";
-        } else if (hit && hit.kind === "pastedImage" && hit.resize) {
-          canvas.style.cursor = "nwse-resize";
-        } else if (hit) {
-          canvas.style.cursor = "move";
-        } else {
-          canvas.style.cursor = e.altKey ? "crosshair" : "default";
+        if (shouldHitTest(e, p)) {
+          const hit = e.altKey ? null : findElementAt(p);
+          const key = hit
+            ? `${hit.kind}:${hit.item === selectedAnnotation || hit.item === selectedPastedImage ? "sel" : "unsel"}:${hit.handle || ""}`
+            : (e.altKey ? "alt-none" : "none");
+          if (key !== lastHoverKey) {
+            lastHoverKey = key;
+            if (hit && hit.handle) {
+              const cursors = {
+                nw: "nwse-resize", ne: "nesw-resize", sw: "nesw-resize", se: "nwse-resize",
+                n: "ns-resize", s: "ns-resize", w: "ew-resize", e: "ew-resize",
+                from: "crosshair", to: "crosshair"
+              };
+              canvas.style.cursor = cursors[hit.handle] || "default";
+            } else if (hit && hit.kind === "pastedImage" && hit.resize) {
+              canvas.style.cursor = "nwse-resize";
+            } else if (hit) {
+              canvas.style.cursor = "move";
+            } else {
+              canvas.style.cursor = e.altKey ? "crosshair" : "default";
+            }
+          }
         }
+        return;
       }
 
-      if (!selecting) return;
       if (dragType === "mosaic") {
         mosaicCurrent = p;
       } else if (dragType === "arrow") {
@@ -2373,8 +2506,8 @@
           }
         }
       }
-      render();
-      updateButtons();
+      scheduleRender();
+      scheduleButtons();
     });
 
     window.addEventListener("mouseup", (e) => {
@@ -2450,28 +2583,20 @@
         const dir = cutDirectionLocked ? cutDirection : resolveCutDirection(false);
         const isPlainClick = dragMode === "replace" && dir === null;
         if (isPlainClick) {
-          cutRanges = [];
-          cutRangesX = [];
-        } else if (dir === "X") {
-          const draft = normalizeRangeX(dragStartX, dragCurrentX);
+          cuts.Y = [];
+          cuts.X = [];
+        } else if (dir) {
+          const axis = dir;
+          const a = axis === "Y" ? dragStartY : dragStartX;
+          const b = axis === "Y" ? dragCurrentY : dragCurrentX;
+          const draft = normalizeRange(axis, a, b);
           if (draft) {
             if (dragMode === "add") {
-              cutRangesX = addRangeX(cutRangesX, draft);
+              cuts[axis] = addRange(cuts[axis], draft);
             } else if (dragMode === "subtract") {
-              cutRangesX = subtractRangeX(cutRangesX, draft);
+              cuts[axis] = subtractRange(cuts[axis], draft);
             } else {
-              cutRangesX = [draft];
-            }
-          }
-        } else {
-          const draft = normalizeRange(dragStartY, dragCurrentY);
-          if (draft) {
-            if (dragMode === "add") {
-              cutRanges = addRange(cutRanges, draft);
-            } else if (dragMode === "subtract") {
-              cutRanges = subtractRange(cutRanges, draft);
-            } else {
-              cutRanges = [draft];
+              cuts[axis] = [draft];
             }
           }
         }
@@ -2483,19 +2608,19 @@
         cutDirectionLocked = false;
         if (hasSelection()) {
           const parts = [];
-          if (cutRanges.length > 0) {
-            parts.push(`水平 ${cutRanges.length} 段/${totalSelectedHeight(cutRanges)}px`);
+          if (cuts.Y.length > 0) {
+            parts.push(`水平 ${cuts.Y.length} 段/${totalSelectedLength(cuts.Y)}px`);
           }
-          if (cutRangesX.length > 0) {
-            parts.push(`垂直 ${cutRangesX.length} 段/${totalSelectedWidth(cutRangesX)}px`);
+          if (cuts.X.length > 0) {
+            parts.push(`垂直 ${cuts.X.length} 段/${totalSelectedLength(cuts.X)}px`);
           }
           setStatus(`已更新区间：${parts.join("，")}。按 Delete 或点击按钮执行删除并接续`);
         } else {
           setStatus("当前没有选中区间。");
         }
       }
-      render();
-      updateButtons();
+      scheduleRender();
+      scheduleButtons();
     });
 
     function setTool(tool) {
@@ -2518,8 +2643,8 @@
       }
 
       setStatus(`当前工具已切换为: ${getToolName(tool)}`);
-      render();
-      updateButtons();
+      scheduleRender();
+      scheduleButtons();
     }
 
     btnSelect.addEventListener("click", () => setTool("range"));
@@ -2533,7 +2658,7 @@
     btnZoomReset.addEventListener("click", () => {
       if (!imageData) return;
       zoomScale = 1;
-      render();
+      scheduleRender();
       setStatus("缩放已还原到 1:1");
     });
 
@@ -2587,150 +2712,102 @@
       return `rgb(${rAvg},${gAvg},${bAvg})`;
     }
 
-    function doCutY() {
-      const ranges = mergeRanges(cutRanges);
-      const removed = totalSelectedHeight(ranges);
-      if (removed <= 0 || removed >= canvas.height) {
-        setStatus("选中高度无效，无法删除整个图片。");
+    function doCutAxis(axis) {
+      const ranges = mergeRanges(cuts[axis]);
+      const removed = totalSelectedLength(ranges);
+      const limit = AXIS_LIMIT[axis]();
+      if (removed <= 0 || removed >= limit) {
+        setStatus(axis === "Y" ? "选中高度无效，无法删除整个图片。" : "选中宽度无效，无法删除整个图片。");
         return false;
       }
       commitPastedImagesToBase();
 
-      const canvasHeight = canvas.height;
       const oldCanvas = document.createElement("canvas");
       oldCanvas.width = canvas.width;
-      oldCanvas.height = canvasHeight;
-      oldCanvas.getContext("2d").putImageData(imageData, 0, 0);
-
-      const gapTotal = totalCutGapY(ranges, canvasHeight);
-      const newH = canvasHeight - removed + gapTotal;
-      const newCanvas = document.createElement("canvas");
-      newCanvas.width = canvas.width;
-      newCanvas.height = newH;
-      const nctx = newCanvas.getContext("2d");
-      const oldCtx = oldCanvas.getContext("2d");
-
-      let srcY = 0;
-      let dstY = 0;
-      for (const r of ranges) {
-        const keepH = r.y1 - srcY;
-        if (keepH > 0) {
-          nctx.drawImage(oldCanvas, 0, srcY, canvas.width, keepH, 0, dstY, canvas.width, keepH);
-          dstY += keepH;
-        }
-        const gap = getCutGapForRangeY(r, canvasHeight);
-        if (gap > 0) {
-          nctx.fillStyle = pickGapColor(oldCtx, canvas.width, canvasHeight, true, r.y1);
-          nctx.fillRect(0, dstY, canvas.width, gap);
-          dstY += gap;
-        }
-        srcY = r.y2;
-      }
-      const tailH = canvasHeight - srcY;
-      if (tailH > 0) {
-        nctx.drawImage(oldCanvas, 0, srcY, canvas.width, tailH, 0, dstY, canvas.width, tailH);
-      }
-
-      transformAnnotations(ranges, canvasHeight);
-      transformPastedImages(ranges, canvasHeight);
-
-      canvas.width = newCanvas.width;
-      canvas.height = newCanvas.height;
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      ctx.drawImage(newCanvas, 0, 0);
-      imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-      cutRanges = [];
-      return { removed, count: ranges.length, axis: "Y", gapTotal };
-    }
-
-    function doCutX() {
-      const ranges = mergeRangesX(cutRangesX);
-      const removed = totalSelectedWidth(ranges);
-      if (removed <= 0 || removed >= canvas.width) {
-        setStatus("选中宽度无效，无法删除整个图片。");
-        return false;
-      }
-      commitPastedImagesToBase();
-
-      const canvasWidth = canvas.width;
-      const oldCanvas = document.createElement("canvas");
-      oldCanvas.width = canvasWidth;
       oldCanvas.height = canvas.height;
       oldCanvas.getContext("2d").putImageData(imageData, 0, 0);
 
-      const gapTotal = totalCutGapX(ranges, canvasWidth);
-      const newW = canvasWidth - removed + gapTotal;
+      const gapTotal = totalCutGap(axis, ranges);
       const newCanvas = document.createElement("canvas");
-      newCanvas.width = newW;
-      newCanvas.height = canvas.height;
       const nctx = newCanvas.getContext("2d");
       const oldCtx = oldCanvas.getContext("2d");
 
-      let srcX = 0;
-      let dstX = 0;
-      for (const r of ranges) {
-        const keepW = r.x1 - srcX;
-        if (keepW > 0) {
-          nctx.drawImage(oldCanvas, srcX, 0, keepW, canvas.height, dstX, 0, keepW, canvas.height);
-          dstX += keepW;
-        }
-        const gap = getCutGapForRangeX(r, canvasWidth);
-        if (gap > 0) {
-          nctx.fillStyle = pickGapColor(oldCtx, canvasWidth, canvas.height, false, r.x1);
-          nctx.fillRect(dstX, 0, gap, canvas.height);
-          dstX += gap;
-        }
-        srcX = r.x2;
-      }
-      const tailW = canvasWidth - srcX;
-      if (tailW > 0) {
-        nctx.drawImage(oldCanvas, srcX, 0, tailW, canvas.height, dstX, 0, tailW, canvas.height);
+      let srcPos = 0;
+      let dstPos = 0;
+      const isHorizontal = axis === "Y";
+      const perpLimit = isHorizontal ? canvas.width : canvas.height;
+
+      if (isHorizontal) {
+        newCanvas.width = canvas.width;
+        newCanvas.height = limit - removed + gapTotal;
+      } else {
+        newCanvas.width = limit - removed + gapTotal;
+        newCanvas.height = canvas.height;
       }
 
-      transformAnnotationsX(ranges, canvasWidth);
-      transformPastedImagesX(ranges, canvasWidth);
+      for (const r of ranges) {
+        const keep = r.start - srcPos;
+        if (keep > 0) {
+          if (isHorizontal) {
+            nctx.drawImage(oldCanvas, 0, srcPos, canvas.width, keep, 0, dstPos, canvas.width, keep);
+          } else {
+            nctx.drawImage(oldCanvas, srcPos, 0, keep, canvas.height, dstPos, 0, keep, canvas.height);
+          }
+          dstPos += keep;
+        }
+        const gap = getCutGapForRange(axis, r);
+        if (gap > 0) {
+          nctx.fillStyle = pickGapColor(oldCtx, canvas.width, canvas.height, isHorizontal, r.start);
+          if (isHorizontal) {
+            nctx.fillRect(0, dstPos, canvas.width, gap);
+          } else {
+            nctx.fillRect(dstPos, 0, gap, canvas.height);
+          }
+          dstPos += gap;
+        }
+        srcPos = r.end;
+      }
+      const tail = limit - srcPos;
+      if (tail > 0) {
+        if (isHorizontal) {
+          nctx.drawImage(oldCanvas, 0, srcPos, canvas.width, tail, 0, dstPos, canvas.width, tail);
+        } else {
+          nctx.drawImage(oldCanvas, srcPos, 0, tail, canvas.height, dstPos, 0, tail, canvas.height);
+        }
+      }
+
+      transformAnnotations(axis, ranges, limit);
+      transformPastedImages(axis, ranges, limit);
 
       canvas.width = newCanvas.width;
       canvas.height = newCanvas.height;
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.drawImage(newCanvas, 0, 0);
       imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-      cutRangesX = [];
-      return { removed, count: ranges.length, axis: "X", gapTotal };
+      cuts[axis] = [];
+      invalidateBaseCache();
+      return { removed, count: ranges.length, axis, gapTotal };
     }
 
     function doCut() {
       if (!imageData || !hasSelection()) return;
-      const willCutY = cutRanges.length > 0;
-      const willCutX = cutRangesX.length > 0;
-      if (!willCutY && !willCutX) return;
+      const axes = ["Y", "X"].filter((a) => cuts[a].length > 0);
+      if (axes.length === 0) return;
 
-      if (willCutY) {
-        const rangesY = mergeRanges(cutRanges);
-        const removedY = totalSelectedHeight(rangesY);
-        if (removedY <= 0 || removedY >= canvas.height) {
-          setStatus("选中高度无效，无法删除整个图片。");
-          return;
-        }
-      }
-      if (willCutX) {
-        const rangesX = mergeRangesX(cutRangesX);
-        const removedX = totalSelectedWidth(rangesX);
-        if (removedX <= 0 || removedX >= canvas.width) {
-          setStatus("选中宽度无效，无法删除整个图片。");
+      for (const axis of axes) {
+        const ranges = mergeRanges(cuts[axis]);
+        const removed = totalSelectedLength(ranges);
+        const limit = AXIS_LIMIT[axis]();
+        if (removed <= 0 || removed >= limit) {
+          setStatus(axis === "Y" ? "选中高度无效，无法删除整个图片。" : "选中宽度无效，无法删除整个图片。");
           return;
         }
       }
 
       pushUndoState();
       const results = [];
-      if (willCutY) {
-        const res = doCutY();
-        if (!res) return;
-        results.push(res);
-      }
-      if (willCutX) {
-        const res = doCutX();
+      for (const axis of axes) {
+        const res = doCutAxis(axis);
         if (!res) return;
         results.push(res);
       }
@@ -2746,74 +2823,51 @@
       } else {
         setStatus(`已删除 ${msg}（边缘裁剪，无合并缝）`);
       }
-      render();
+      scheduleRender();
     }
 
 
-    function transformAnnotations(ranges, canvasHeight) {
-      for (const ann of annotations) {
-        if (ann.type === "number" || ann.type === "text") {
-          ann.pos.y = calculateNewY(ann.pos.y, ranges, canvasHeight);
-        } else if (ann.type === "arrow" || ann.type === "line" || ann.type === "rect" || ann.type === "circle") {
-          ann.from.y = calculateNewY(ann.from.y, ranges, canvasHeight);
-          ann.to.y = calculateNewY(ann.to.y, ranges, canvasHeight);
-        }
-      }
-    }
-    function transformPastedImages(ranges, canvasHeight) {
-      for (const layer of pastedImages) {
-        layer.y = calculateNewY(layer.y, ranges, canvasHeight);
-      }
-    }
-    function calculateNewY(oldY, ranges, canvasHeight) {
+    function calculateNewCoord(axis, oldCoord, ranges, limit) {
       let offset = 0;
       for (const r of ranges) {
-        const gap = getCutGapForRangeY(r, canvasHeight);
-        if (oldY > r.y2) {
-          offset += (r.y2 - r.y1) - gap;
-        } else if (oldY >= r.y1 && oldY <= r.y2) {
-          offset += (oldY - r.y1);
+        const gap = getCutGapForRange(axis, r);
+        if (oldCoord > r.end) {
+          offset += (r.end - r.start) - gap;
+        } else if (oldCoord >= r.start && oldCoord <= r.end) {
+          offset += (oldCoord - r.start);
         }
       }
-      return oldY - offset;
+      return oldCoord - offset;
     }
 
-    function transformAnnotationsX(ranges, canvasWidth) {
+    function transformAnnotations(axis, ranges, limit) {
+      const k = axis === "Y" ? "y" : "x";
       for (const ann of annotations) {
         if (ann.type === "number" || ann.type === "text") {
-          ann.pos.x = calculateNewX(ann.pos.x, ranges, canvasWidth);
+          ann.pos[k] = calculateNewCoord(axis, ann.pos[k], ranges, limit);
         } else if (ann.type === "arrow" || ann.type === "line" || ann.type === "rect" || ann.type === "circle") {
-          ann.from.x = calculateNewX(ann.from.x, ranges, canvasWidth);
-          ann.to.x = calculateNewX(ann.to.x, ranges, canvasWidth);
+          ann.from[k] = calculateNewCoord(axis, ann.from[k], ranges, limit);
+          ann.to[k] = calculateNewCoord(axis, ann.to[k], ranges, limit);
         }
       }
     }
 
-    function transformPastedImagesX(ranges, canvasWidth) {
+    function transformPastedImages(axis, ranges, limit) {
+      const k = axis === "Y" ? "y" : "x";
       for (const layer of pastedImages) {
-        layer.x = calculateNewX(layer.x, ranges, canvasWidth);
+        layer[k] = calculateNewCoord(axis, layer[k], ranges, limit);
       }
     }
 
-    function calculateNewX(oldX, ranges, canvasWidth) {
-      let offset = 0;
-      for (const r of ranges) {
-        const gap = getCutGapForRangeX(r, canvasWidth);
-        if (oldX > r.x2) {
-          offset += (r.x2 - r.x1) - gap;
-        } else if (oldX >= r.x1 && oldX <= r.x2) {
-          offset += (oldX - r.x1);
-        }
-      }
-      return oldX - offset;
-    }
-
-    btnReset.addEventListener("click", () => {
+    btnReset.addEventListener("click", async () => {
       if (!originalData) return;
       if (!confirm("确定要恢复到初始图片？所有未保存的更改将丢失。")) return;
       pushUndoState();
-      applyImageData({
-        data: originalData,
+      const blob = await imageDataToBlob(originalData);
+      applyImageState({
+        blob,
+        width: originalData.width,
+        height: originalData.height,
         anns: [],
         layers: [],
         counter: 1
@@ -2821,30 +2875,36 @@
       setStatus(`已恢复初始图片: ${canvas.width} x ${canvas.height}`);
     });
 
-    btnUndo.addEventListener("click", () => {
+    btnUndo.addEventListener("click", async () => {
       if (!imageData || undoStack.length === 0) return;
+      const currentBlob = await imageDataToBlob(imageData);
       redoStack.push({
-        data: cloneImageData(imageData),
-        anns: JSON.parse(JSON.stringify(annotations)),
+        blob: currentBlob,
+        width: imageData.width,
+        height: imageData.height,
+        anns: structuredClone(annotations),
         layers: clonePastedImages(pastedImages),
         counter: numberCounter
       });
       const prev = undoStack.pop();
-      applyImageData(prev);
+      applyImageState(prev);
       setStatus(`已撤销，剩余可撤销 ${undoStack.length} 步`);
       updateButtons();
     });
 
-    btnRedo.addEventListener("click", () => {
+    btnRedo.addEventListener("click", async () => {
       if (!imageData || redoStack.length === 0) return;
+      const currentBlob = await imageDataToBlob(imageData);
       undoStack.push({
-        data: cloneImageData(imageData),
-        anns: JSON.parse(JSON.stringify(annotations)),
+        blob: currentBlob,
+        width: imageData.width,
+        height: imageData.height,
+        anns: structuredClone(annotations),
         layers: clonePastedImages(pastedImages),
         counter: numberCounter
       });
       const next = redoStack.pop();
-      applyImageData(next);
+      applyImageState(next);
       setStatus(`已重做，剩余可重做 ${redoStack.length} 步`);
       updateButtons();
     });
@@ -2869,12 +2929,14 @@
 
     window.addEventListener("paste", handlePaste);
     canvasBox.addEventListener("wheel", updateZoomByWheel, { passive: false });
+    canvasBox.addEventListener("scroll", invalidateCanvasRect, { passive: true });
+    window.addEventListener("resize", invalidateCanvasRect);
 
     window.addEventListener("keydown", (event) => {
       if (event.key === "Shift") {
         isShiftPressed = true;
         if (selecting && dragType === "line") {
-          render();
+          scheduleRender();
         }
       }
 
@@ -2916,7 +2978,7 @@
       if (event.key !== "Shift") return;
       isShiftPressed = false;
       if (selecting && dragType === "line") {
-        render();
+        scheduleRender();
       }
     });
 
@@ -2926,7 +2988,7 @@
         if (!hasMovedDuringDrag) pushUndoState();
         hasMovedDuringDrag = true;
         selectedAnnotation.color = color;
-        render();
+        scheduleRender();
       }
       if (currentTool === "arrow" || currentTool === "line" || currentTool === "rect" || currentTool === "circle") {
         setStatus(`${getToolName(currentTool)}样式已更新：${getStrokeWidth()}px ${color.toUpperCase()}`);
@@ -2946,7 +3008,7 @@
         } else {
           selectedAnnotation.width = width;
         }
-        render();
+        scheduleRender();
       }
       if (currentTool === "arrow" || currentTool === "line" || currentTool === "rect" || currentTool === "circle") {
         setStatus(`${getToolName(currentTool)}样式已更新：${width}px ${getStrokeColor().toUpperCase()}`);
@@ -2960,7 +3022,7 @@
           if (!hasMovedDuringDrag) pushUndoState();
           hasMovedDuringDrag = true;
           selectedAnnotation.val = val;
-          render();
+          scheduleRender();
         } else {
           numberCounter = val;
         }
@@ -2973,40 +3035,41 @@
         if (!hasMovedDuringDrag) pushUndoState();
         hasMovedDuringDrag = true;
         selectedAnnotation.val = val;
-        render();
+        scheduleRender();
       }
     });
 
     function rotateImageData(src, direction) {
-      const { width, height, data } = src;
-      const newW = direction === 'cw' || direction === 'ccw' ? height : width;
-      const newH = direction === 'cw' || direction === 'ccw' ? width : height;
-      const dst = new ImageData(newW, newH);
-      for (let y = 0; y < height; y++) {
-        for (let x = 0; x < width; x++) {
-          const srcIdx = (y * width + x) * 4;
-          let dstX, dstY;
-          if (direction === 'cw') {
-            dstX = height - 1 - y;
-            dstY = x;
-          } else if (direction === 'ccw') {
-            dstX = y;
-            dstY = width - 1 - x;
-          } else if (direction === 'flipH') {
-            dstX = width - 1 - x;
-            dstY = y;
-          } else {
-            dstX = x;
-            dstY = height - 1 - y;
-          }
-          const dstIdx = (dstY * newW + dstX) * 4;
-          dst.data[dstIdx] = data[srcIdx];
-          dst.data[dstIdx + 1] = data[srcIdx + 1];
-          dst.data[dstIdx + 2] = data[srcIdx + 2];
-          dst.data[dstIdx + 3] = data[srcIdx + 3];
-        }
+      const { width, height } = src;
+      const srcCanvas = imageDataToCanvas(src);
+      const dstCanvas = document.createElement("canvas");
+      const dctx = dstCanvas.getContext("2d");
+      if (direction === 'cw') {
+        dstCanvas.width = height;
+        dstCanvas.height = width;
+        dctx.translate(height, 0);
+        dctx.rotate(Math.PI / 2);
+        dctx.drawImage(srcCanvas, 0, 0);
+      } else if (direction === 'ccw') {
+        dstCanvas.width = height;
+        dstCanvas.height = width;
+        dctx.translate(0, width);
+        dctx.rotate(-Math.PI / 2);
+        dctx.drawImage(srcCanvas, 0, 0);
+      } else if (direction === 'flipH') {
+        dstCanvas.width = width;
+        dstCanvas.height = height;
+        dctx.translate(width, 0);
+        dctx.scale(-1, 1);
+        dctx.drawImage(srcCanvas, 0, 0);
+      } else {
+        dstCanvas.width = width;
+        dstCanvas.height = height;
+        dctx.translate(0, height);
+        dctx.scale(1, -1);
+        dctx.drawImage(srcCanvas, 0, 0);
       }
-      return dst;
+      return dctx.getImageData(0, 0, dstCanvas.width, dstCanvas.height);
     }
 
     function doRotate(direction) {
@@ -3036,7 +3099,8 @@
         }
       }
       zoomScale = 1;
-      render();
+      invalidateBaseCache();
+      scheduleRender();
       const names = { cw: '顺时针', ccw: '逆时针', flipH: '水平', flipV: '垂直' };
       setStatus(`图片已${names[direction]}翻转`);
     }

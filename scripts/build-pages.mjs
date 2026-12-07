@@ -19,60 +19,53 @@ const scriptStart = v1Src.indexOf("  <script>\n    const canvas =");
 if (scriptStart === -1) throw new Error("Could not locate main script in base index.html");
 let scriptPart = v1Src.slice(scriptStart);
 
-const oldGapFns = `    function getCutGapForRangeY(range, canvasHeight) {
-      if (range.y1 <= 0 || range.y2 >= canvasHeight) return 0;
-      return CUT_GAP_PX;
-    }
-
-    function getCutGapForRangeX(range, canvasWidth) {
-      if (range.x1 <= 0 || range.x2 >= canvasWidth) return 0;
+const oldGapFns = `    function getCutGapForRange(axis, range) {
+      const limit = AXIS_LIMIT[axis]();
+      const a = range.start;
+      const b = range.end;
+      if (a <= 0 || b >= limit) return 0;
       return CUT_GAP_PX;
     }`;
 const newGapFns = `    function getActiveCutGapPx() {
       return getSeamGapSize(window.__v2SeamStyle || "solid");
     }
 
-    function getCutGapForRangeY(range, canvasHeight) {
-      if (range.y1 <= 0 || range.y2 >= canvasHeight) return 0;
-      return getActiveCutGapPx();
-    }
-
-    function getCutGapForRangeX(range, canvasWidth) {
-      if (range.x1 <= 0 || range.x2 >= canvasWidth) return 0;
+    function getCutGapForRange(axis, range) {
+      const limit = AXIS_LIMIT[axis]();
+      const a = range.start;
+      const b = range.end;
+      if (a <= 0 || b >= limit) return 0;
       return getActiveCutGapPx();
     }`;
 if (!scriptPart.includes(oldGapFns)) throw new Error("Gap helper anchor not found");
 scriptPart = scriptPart.replace(oldGapFns, newGapFns);
 
-const oldCutY = `        const gap = getCutGapForRangeY(r, canvasHeight);
+const oldCutSeam = `        const gap = getCutGapForRange(axis, r);
         if (gap > 0) {
-          nctx.fillStyle = pickGapColor(oldCtx, canvas.width, canvasHeight, true, r.y1);
-          nctx.fillRect(0, dstY, canvas.width, gap);
-          dstY += gap;
+          nctx.fillStyle = pickGapColor(oldCtx, canvas.width, canvas.height, isHorizontal, r.start);
+          if (isHorizontal) {
+            nctx.fillRect(0, dstPos, canvas.width, gap);
+          } else {
+            nctx.fillRect(dstPos, 0, gap, canvas.height);
+          }
+          dstPos += gap;
         }`;
-const newCutY = `        const gap = getCutGapForRangeY(r, canvasHeight);
+const newCutSeam = `        const gap = getCutGapForRange(axis, r);
         if (gap > 0) {
-          const seamColor = pickGapColor(oldCtx, canvas.width, canvasHeight, true, r.y1);
-          drawSeam(nctx, { axis: "y", pos: dstY, span: canvas.width, gapSize: gap, style: window.__v2SeamStyle || "solid", color: seamColor, bgColor: "#ffffff" });
-          dstY += gap;
+          const seamColor = pickGapColor(oldCtx, canvas.width, canvas.height, isHorizontal, r.start);
+          drawSeam(nctx, {
+            axis: isHorizontal ? "y" : "x",
+            pos: dstPos,
+            span: isHorizontal ? canvas.width : canvas.height,
+            gapSize: gap,
+            style: window.__v2SeamStyle || "solid",
+            color: seamColor,
+            bgColor: "#ffffff"
+          });
+          dstPos += gap;
         }`;
-if (!scriptPart.includes(oldCutY)) throw new Error("Cut Y seam anchor not found");
-scriptPart = scriptPart.replace(oldCutY, newCutY);
-
-const oldCutX = `        const gap = getCutGapForRangeX(r, canvasWidth);
-        if (gap > 0) {
-          nctx.fillStyle = pickGapColor(oldCtx, canvasWidth, canvas.height, false, r.x1);
-          nctx.fillRect(dstX, 0, gap, canvas.height);
-          dstX += gap;
-        }`;
-const newCutX = `        const gap = getCutGapForRangeX(r, canvasWidth);
-        if (gap > 0) {
-          const seamColor = pickGapColor(oldCtx, canvasWidth, canvas.height, false, r.x1);
-          drawSeam(nctx, { axis: "x", pos: dstX, span: canvas.height, gapSize: gap, style: window.__v2SeamStyle || "solid", color: seamColor, bgColor: "#ffffff" });
-          dstX += gap;
-        }`;
-if (!scriptPart.includes(oldCutX)) throw new Error("Cut X seam anchor not found");
-scriptPart = scriptPart.replace(oldCutX, newCutX);
+if (!scriptPart.includes(oldCutSeam)) throw new Error("Cut seam anchor not found");
+scriptPart = scriptPart.replace(oldCutSeam, newCutSeam);
 
 const oldResetConfirm = 'confirm("确定要恢复到初始图片？所有未保存的更改将丢失。")';
 const newResetConfirm = 'confirm("确定要恢复当前页签的图片到初始状态吗？该页签所有未保存的更改将丢失。")';

@@ -1005,9 +1005,9 @@
   // === Ctrl/Cmd + X: Copy selected region to clipboard then cut & splice ===
   function extractSelectedRegionCanvas() {
     const composed = buildComposedCanvas();
-    if (cutRanges.length > 0) {
-      const ranges = mergeRanges(cutRanges);
-      const totalH = totalSelectedHeight(ranges);
+    if (cuts.Y.length > 0) {
+      const ranges = mergeRanges(cuts.Y);
+      const totalH = ranges.reduce((sum, r) => sum + (r.end - r.start), 0);
       if (totalH > 0) {
         const out = document.createElement("canvas");
         out.width = composed.width;
@@ -1015,18 +1015,18 @@
         const octx = out.getContext("2d");
         let dstY = 0;
         for (const r of ranges) {
-          const h = r.y2 - r.y1;
+          const h = r.end - r.start;
           if (h > 0) {
-            octx.drawImage(composed, 0, r.y1, composed.width, h, 0, dstY, composed.width, h);
+            octx.drawImage(composed, 0, r.start, composed.width, h, 0, dstY, composed.width, h);
             dstY += h;
           }
         }
         return out;
       }
     }
-    if (cutRangesX.length > 0) {
-      const ranges = mergeRangesX(cutRangesX);
-      const totalW = totalSelectedWidth(ranges);
+    if (cuts.X.length > 0) {
+      const ranges = mergeRanges(cuts.X);
+      const totalW = ranges.reduce((sum, r) => sum + (r.end - r.start), 0);
       if (totalW > 0) {
         const out = document.createElement("canvas");
         out.width = totalW;
@@ -1034,9 +1034,9 @@
         const octx = out.getContext("2d");
         let dstX = 0;
         for (const r of ranges) {
-          const w = r.x2 - r.x1;
+          const w = r.end - r.start;
           if (w > 0) {
-            octx.drawImage(composed, r.x1, 0, w, composed.height, dstX, 0, w, composed.height);
+            octx.drawImage(composed, r.start, 0, w, composed.height, dstX, 0, w, composed.height);
             dstX += w;
           }
         }
