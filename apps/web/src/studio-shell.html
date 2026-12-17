@@ -28,9 +28,13 @@
         <button id="btnUndo" title="撤销 (Ctrl/Cmd+Z)" disabled>撤销</button>
         <button id="btnRedo" title="重做 (Ctrl/Cmd+Y)" disabled>重做</button>
         <div class="v2-divider-v"></div>
-        <select id="v2SeamStyle" title="区间删除接缝样式" disabled>
+        <label id="v2SeamToggleWrap" class="v2-seam-toggle" title="开启或关闭区间删除拼接处的分割线（默认关闭）">
+          <input id="v2SeamToggle" type="checkbox" />
+          <span id="v2SeamToggleLabel">分割线</span>
+        </label>
+        <select id="v2SeamStyle" title="区间删除接缝样式">
+          <option value="none" selected>接缝: 无分割线</option>
           <option value="solid">接缝: 细线</option>
-          <option value="none">接缝: 无缝</option>
           <option value="jagged">接缝: 撕裂锯齿</option>
           <option value="dashed">接缝: 虚线折叠</option>
         </select>

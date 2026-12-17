@@ -131,6 +131,43 @@ html, body {
   cursor: not-allowed;
 }
 
+.v2-seam-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--bg-surface);
+  color: var(--ink-main);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.v2-seam-toggle:hover {
+  background: var(--bg-subtle);
+  border-color: var(--line-strong);
+}
+
+.v2-seam-toggle input[type="checkbox"] {
+  margin: 0;
+  width: 14px;
+  height: 14px;
+  accent-color: var(--accent, #2563eb);
+  cursor: pointer;
+}
+
+.v2-seam-toggle.is-active {
+  border-color: rgba(37, 99, 235, 0.35);
+  background: rgba(37, 99, 235, 0.06);
+  color: #1d4ed8;
+}
+
 .v2-topbar button.primary {
   background: var(--accent);
   border-color: var(--accent);

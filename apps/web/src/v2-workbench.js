@@ -17,6 +17,9 @@
   const btnExportMore = document.getElementById("btnV2ExportMore");
   const btnSaveDraft = document.getElementById("btnV2SaveDraft");
   const seamSelect = document.getElementById("v2SeamStyle");
+  const seamToggle = document.getElementById("v2SeamToggle");
+  const seamToggleWrap = document.getElementById("v2SeamToggleWrap");
+  const seamToggleLabel = document.getElementById("v2SeamToggleLabel");
   const fileInput = document.getElementById("v2FileInput");
   const btnEmptyDemo = document.getElementById("btnEmptyDemo");
   const btnEmptyUpload = document.getElementById("btnEmptyUpload");
@@ -39,12 +42,55 @@
   const helpModal = document.getElementById("v2HelpModal");
   const btnHelpClose = document.getElementById("btnV2HelpClose");
 
-  // Sync seam style globally with v1 cut functions
-  window.__v2SeamStyle = "solid";
+  // Sync seam style globally with v1 cut functions (default: "none" — no divider line; toggleable & persisted)
+  const VALID_SEAM_STYLES = new Set(["none", "solid", "jagged", "dashed"]);
+  let savedDefaultSeam = "none";
+  let lastVisibleSeamStyle = "solid";
+  try {
+    const rawSaved = localStorage.getItem("imagesplice_seam_style");
+    if (rawSaved && VALID_SEAM_STYLES.has(rawSaved)) savedDefaultSeam = rawSaved;
+    const rawVisible = localStorage.getItem("imagesplice_last_visible_seam");
+    if (rawVisible && rawVisible !== "none" && VALID_SEAM_STYLES.has(rawVisible)) {
+      lastVisibleSeamStyle = rawVisible;
+    } else if (savedDefaultSeam !== "none") {
+      lastVisibleSeamStyle = savedDefaultSeam;
+    }
+  } catch (_e) {}
+
+  function applySeamStyle(nextStyle, opts) {
+    const normalized = VALID_SEAM_STYLES.has(nextStyle) ? nextStyle : "none";
+    const persist = !opts || opts.persist !== false;
+    window.__v2SeamStyle = normalized;
+    if (normalized !== "none") {
+      lastVisibleSeamStyle = normalized;
+    }
+    if (seamSelect) seamSelect.value = normalized;
+    if (seamToggle) seamToggle.checked = normalized !== "none";
+    if (seamToggleWrap) seamToggleWrap.classList.toggle("is-active", normalized !== "none");
+    if (persist) {
+      savedDefaultSeam = normalized;
+      try {
+        localStorage.setItem("imagesplice_seam_style", normalized);
+        localStorage.setItem("imagesplice_last_visible_seam", lastVisibleSeamStyle);
+      } catch (_e) {}
+    }
+  }
+
+  applySeamStyle(savedDefaultSeam, { persist: false });
+
+  if (seamToggle) {
+    seamToggle.addEventListener("change", () => {
+      const next = seamToggle.checked ? lastVisibleSeamStyle : "none";
+      applySeamStyle(next, { persist: true });
+      if (seamSelect) {
+        setStatus(`${t("seamLabel")}: ${seamSelect.options[seamSelect.selectedIndex]?.text || next}`);
+      }
+    });
+  }
   if (seamSelect) {
     seamSelect.addEventListener("change", () => {
-      window.__v2SeamStyle = seamSelect.value;
-      setStatus(`${t("seamLabel")}: ${seamSelect.options[seamSelect.selectedIndex].text}`);
+      applySeamStyle(seamSelect.value, { persist: true });
+      setStatus(`${t("seamLabel")}: ${seamSelect.options[seamSelect.selectedIndex]?.text || seamSelect.value}`);
     });
   }
 
@@ -55,7 +101,6 @@
     if (btnCopy) btnCopy.disabled = !hasImg;
     if (btnExportMore) btnExportMore.disabled = !hasImg;
     if (btnSaveDraft) btnSaveDraft.disabled = !hasImg;
-    if (seamSelect) seamSelect.disabled = !hasImg;
   }
   const observer = new MutationObserver(syncV2Buttons);
   if (btnSave) observer.observe(btnSave, { attributes: true, attributeFilter: ["disabled"] });
@@ -118,10 +163,18 @@
       const key = el.getAttribute("data-i18n-label");
       if (key) el.textContent = t(key);
     });
+    if (seamToggleLabel) {
+      seamToggleLabel.textContent = t("seamToggle");
+    }
     if (seamSelect) {
-      const labels = [t("seamSolid"), t("seamNone"), t("seamJagged"), t("seamDashed")];
-      Array.from(seamSelect.options).forEach((opt, idx) => {
-        if (labels[idx]) opt.textContent = `${t("seamLabel")}: ${labels[idx]}`;
+      const labelByValue = {
+        none: t("seamNone"),
+        solid: t("seamSolid"),
+        jagged: t("seamJagged"),
+        dashed: t("seamDashed")
+      };
+      Array.from(seamSelect.options).forEach((opt) => {
+        if (labelByValue[opt.value]) opt.textContent = `${t("seamLabel")}: ${labelByValue[opt.value]}`;
       });
     }
   }
@@ -337,9 +390,8 @@
       loadImageToCanvas(img);
       annotations = JSON.parse(JSON.stringify(payload.annotations || []));
       numberCounter = payload.numberCounter || 1;
-      if (payload.seamStyle && seamSelect) {
-        seamSelect.value = payload.seamStyle;
-        window.__v2SeamStyle = payload.seamStyle;
+      if (payload.seamStyle) {
+        applySeamStyle(payload.seamStyle, { persist: false });
       }
       if (Array.isArray(payload.overlays) && payload.overlays.length > 0) {
         Promise.all(
@@ -390,7 +442,7 @@
     });
     return serializeProject({
       title: title || `Splice ${new Date().toLocaleString()}`,
-      seamStyle: window.__v2SeamStyle || "solid",
+      seamStyle: window.__v2SeamStyle || "none",
       baseImageDataUrl: baseCanvas.toDataURL("image/png"),
       width: canvas.width,
       height: canvas.height,
@@ -713,7 +765,7 @@
       pastedImages: [],
       numberCounter: 1,
       zoomScale: 1,
-      seamStyle: "solid",
+      seamStyle: savedDefaultSeam,
       undoStack: [],
       redoStack: []
     }
@@ -738,7 +790,7 @@
     tab.pastedImages = pastedImages;
     tab.numberCounter = numberCounter;
     tab.zoomScale = zoomScale;
-    tab.seamStyle = window.__v2SeamStyle || "solid";
+    tab.seamStyle = window.__v2SeamStyle || "none";
     tab.undoStack = undoStack.slice();
     tab.redoStack = redoStack.slice();
   }
@@ -750,8 +802,7 @@
       clearSelectedElement();
       clearSelection();
       currentDraftId = tab.draftId || null;
-      window.__v2SeamStyle = tab.seamStyle || "solid";
-      if (seamSelect) seamSelect.value = window.__v2SeamStyle;
+      applySeamStyle(tab.seamStyle || savedDefaultSeam, { persist: false });
 
       undoStack.splice(0, undoStack.length, ...(tab.undoStack || []));
       redoStack.splice(0, redoStack.length, ...(tab.redoStack || []));
@@ -919,7 +970,7 @@
       pastedImages: [],
       numberCounter: 1,
       zoomScale: 1,
-      seamStyle: "solid",
+      seamStyle: savedDefaultSeam,
       undoStack: [],
       redoStack: []
     };
@@ -1107,7 +1158,150 @@
     }
   } catch (_e) {}
 
+  // === External Handoff Receiver (image-splice-handoff/v1, e.g. GCB Workbench) ===
+  const HANDOFF_PROTOCOL = "image-splice-handoff/v1";
+  const HANDOFF_MAX_BYTES = 50 * 1024 * 1024;
+  const HANDOFF_ALLOWED_MIMES = new Set(["image/png", "image/jpeg", "image/webp"]);
+  let pairedHandoffOpener = null;
+  let pairedHandoffOrigin = null;
+  let initialHandoffImported = false;
+
+  function isAllowedHandoffOrigin(origin) {
+    if (!origin || typeof origin !== "string" || origin === "null") return false;
+    if (window.location.origin && window.location.origin !== "null" && origin === window.location.origin) {
+      return true;
+    }
+    return /^(?:chrome-extension|edge-extension|moz-extension):\/\/[a-z0-9_-]+$/i.test(origin) ||
+      /^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/i.test(origin);
+  }
+
+  function cleanHandoffQueryParams() {
+    try {
+      const u = new URL(window.location.href);
+      if (u.searchParams.has("handoff") || u.searchParams.has("source")) {
+        u.searchParams.delete("handoff");
+        u.searchParams.delete("source");
+        window.history.replaceState(null, "", u.pathname + u.search + u.hash);
+      }
+    } catch (_e) {}
+  }
+
+  function sendHandoffAck(targetWin, targetOrigin, handoffId, ok, extra) {
+    if (!targetWin || typeof targetWin.postMessage !== "function") return;
+    try {
+      targetWin.postMessage(
+        Object.assign(
+          { protocol: HANDOFF_PROTOCOL, type: "image_splice:imported", handoffId, ok: Boolean(ok) },
+          extra || {}
+        ),
+        targetOrigin
+      );
+    } catch (_e) {}
+  }
+
+  function handleExternalHandoffMessage(event) {
+    const data = event.data;
+    if (!data || typeof data !== "object") return;
+    if (data.protocol !== HANDOFF_PROTOCOL || data.type !== "image_splice:import") return;
+    if (!isAllowedHandoffOrigin(event.origin)) return;
+
+    const isFromOpener = Boolean(window.opener && event.source === window.opener);
+    const isFromPaired = Boolean(pairedHandoffOpener && event.source === pairedHandoffOpener && event.origin === pairedHandoffOrigin);
+    if (!isFromOpener && !isFromPaired) return;
+
+    const handoffId = typeof data.handoffId === "string" ? data.handoffId : "";
+    const mimeType = typeof data.mimeType === "string" ? data.mimeType.toLowerCase() : "image/png";
+    if (!HANDOFF_ALLOWED_MIMES.has(mimeType)) {
+      sendHandoffAck(event.source, event.origin, handoffId, false, { error: "Unsupported MIME type" });
+      return;
+    }
+
+    let blob = null;
+    if (data.bytes instanceof ArrayBuffer) {
+      if (data.bytes.byteLength === 0 || data.bytes.byteLength > HANDOFF_MAX_BYTES) {
+        sendHandoffAck(event.source, event.origin, handoffId, false, { error: "Invalid image size" });
+        return;
+      }
+      blob = new Blob([data.bytes], { type: mimeType });
+    } else if (ArrayBuffer.isView(data.bytes)) {
+      if (data.bytes.byteLength === 0 || data.bytes.byteLength > HANDOFF_MAX_BYTES) {
+        sendHandoffAck(event.source, event.origin, handoffId, false, { error: "Invalid image size" });
+        return;
+      }
+      blob = new Blob([data.bytes.buffer.slice(data.bytes.byteOffset, data.bytes.byteOffset + data.bytes.byteLength)], { type: mimeType });
+    } else {
+      sendHandoffAck(event.source, event.origin, handoffId, false, { error: "Missing image bytes" });
+      return;
+    }
+
+    pairedHandoffOpener = event.source;
+    pairedHandoffOrigin = event.origin;
+    initialHandoffImported = true;
+
+    const safeTitle = typeof data.title === "string" ? data.title.trim().slice(0, 60) : "";
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      if (imageData) {
+        createNewTab(safeTitle || undefined);
+      } else {
+        const active = getActiveTab();
+        if (active && safeTitle) {
+          active.title = safeTitle;
+          active.customTitle = true;
+        }
+      }
+      loadImageToCanvas(img);
+      if (canvasBox && canvas.width > 0) {
+        const availW = Math.max(240, canvasBox.clientWidth - 48);
+        if (canvas.width > availW) {
+          zoomScale = Math.max(0.25, Math.min(1, Math.floor((availW / canvas.width) * 100) / 100));
+          render();
+        }
+        canvasBox.scrollTop = 0;
+        canvasBox.scrollLeft = 0;
+      }
+      renderTabs();
+      syncV2Buttons();
+      cleanHandoffQueryParams();
+      setStatus(`${t("externalImported")} (${canvas.width}×${canvas.height})`);
+      sendHandoffAck(event.source, event.origin, handoffId, true, {
+        width: canvas.width,
+        height: canvas.height
+      });
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      setStatus(t("externalImportFailed"));
+      sendHandoffAck(event.source, event.origin, handoffId, false, { error: "Image decode failed" });
+    };
+    img.src = url;
+  }
+
+  window.addEventListener("message", handleExternalHandoffMessage);
+
+  function announceHandoffReadyIfNeeded() {
+    let handoffId = "";
+    try {
+      handoffId = new URLSearchParams(window.location.search).get("handoff") || "";
+    } catch (_e) {}
+    if (!handoffId || !window.opener) return;
+    const ping = () => {
+      if (initialHandoffImported || !window.opener) return;
+      try {
+        window.opener.postMessage(
+          { protocol: HANDOFF_PROTOCOL, type: "image_splice:ready", handoffId },
+          "*"
+        );
+      } catch (_e) {}
+    };
+    ping();
+    setTimeout(ping, 250);
+  }
+
   applyI18n();
   updateRailToggleTitle(Boolean(toolRailEl && toolRailEl.classList.contains("two-col")));
   renderTabs();
+  announceHandoffReadyIfNeeded();
 })();

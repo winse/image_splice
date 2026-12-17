@@ -27,7 +27,7 @@ const oldGapFns = `    function getCutGapForRange(axis, range) {
       return CUT_GAP_PX;
     }`;
 const newGapFns = `    function getActiveCutGapPx() {
-      return getSeamGapSize(window.__v2SeamStyle || "solid");
+      return getSeamGapSize(window.__v2SeamStyle || "none");
     }
 
     function getCutGapForRange(axis, range) {
@@ -58,7 +58,7 @@ const newCutSeam = `        const gap = getCutGapForRange(axis, r);
             pos: dstPos,
             span: isHorizontal ? canvas.width : canvas.height,
             gapSize: gap,
-            style: window.__v2SeamStyle || "solid",
+            style: window.__v2SeamStyle || "none",
             color: seamColor,
             bgColor: "#ffffff"
           });

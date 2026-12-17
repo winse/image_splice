@@ -8,8 +8,9 @@ export const I18N = {
     exportMore: "导出...",
     saveDraft: "存为草稿",
     seamLabel: "接缝",
+    seamToggle: "分割线",
     seamSolid: "细线",
-    seamNone: "无缝",
+    seamNone: "无分割线",
     seamJagged: "撕裂锯齿",
     seamDashed: "虚线折叠",
     btnUndo: "撤销",
@@ -77,7 +78,9 @@ export const I18N = {
     railRotateR: "右旋 90°",
     railFlipH: "水平翻转",
     railFlipV: "垂直翻转",
-    railReset: "重置页签"
+    railReset: "重置页签",
+    externalImported: "已导入来自工作台的长图",
+    externalImportFailed: "外部图片导入失败，请尝试 Ctrl+V 粘贴"
   },
   en: {
     drafts: "Drafts",
@@ -88,6 +91,7 @@ export const I18N = {
     exportMore: "Export...",
     saveDraft: "Save Draft",
     seamLabel: "Seam",
+    seamToggle: "Seam Line",
     seamSolid: "Solid",
     seamNone: "None",
     seamJagged: "Jagged",
@@ -157,6 +161,8 @@ export const I18N = {
     railRotateR: "Rotate R",
     railFlipH: "Flip H",
     railFlipV: "Flip V",
-    railReset: "Reset Tab"
+    railReset: "Reset Tab",
+    externalImported: "Imported screenshot from workbench",
+    externalImportFailed: "External image import failed — try Ctrl/Cmd+V"
   }
 };
