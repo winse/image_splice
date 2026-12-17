@@ -16,6 +16,7 @@
   const btnCopy = document.getElementById("btnV2Copy");
   const btnExportMore = document.getElementById("btnV2ExportMore");
   const btnSaveDraft = document.getElementById("btnV2SaveDraft");
+  const seamControls = document.getElementById("v2SeamControls");
   const seamSelect = document.getElementById("v2SeamStyle");
   const seamToggle = document.getElementById("v2SeamToggle");
   const seamToggleWrap = document.getElementById("v2SeamToggleWrap");
@@ -94,16 +95,24 @@
     });
   }
 
-  // Expose v2 button enabled state sync
-  const origUpdateButtons = window.updateButtons || updateButtons;
+  // Expose v2 button enabled state & range-only seam controls sync
   function syncV2Buttons() {
     const hasImg = Boolean(imageData);
+    const isRangeTool = hasImg && (
+      typeof currentTool !== "undefined"
+        ? currentTool === "range"
+        : Boolean(btnSelect && btnSelect.classList.contains("active"))
+    );
     if (btnCopy) btnCopy.disabled = !hasImg;
     if (btnExportMore) btnExportMore.disabled = !hasImg;
     if (btnSaveDraft) btnSaveDraft.disabled = !hasImg;
+    if (seamControls) seamControls.hidden = !isRangeTool;
+    if (seamToggle) seamToggle.disabled = !isRangeTool;
+    if (seamSelect) seamSelect.disabled = !isRangeTool;
   }
   const observer = new MutationObserver(syncV2Buttons);
   if (btnSave) observer.observe(btnSave, { attributes: true, attributeFilter: ["disabled"] });
+  if (btnSelect) observer.observe(btnSelect, { attributes: true, attributeFilter: ["class", "aria-pressed", "disabled"] });
   syncV2Buttons();
 
   // Bilingual UI application
@@ -948,8 +957,8 @@
     if (!target) return;
     saveActiveTabState();
     activeTabId = targetId;
-    renderTabs(); // Instant active visual feedback first
     restoreTabState(target);
+    renderTabs();
   }
 
   function createNewTab(customTitle) {
@@ -976,8 +985,8 @@
     };
     tabs.push(newTab);
     activeTabId = newTab.id;
-    renderTabs();
     restoreTabState(newTab);
+    renderTabs();
     return newTab;
   }
 

@@ -39,6 +39,7 @@ def run_e2e():
 
         assert driver.find_element(By.ID, "btnEmptyDemo").is_displayed()
         assert driver.find_element(By.ID, "v2TabBar").is_displayed()
+        assert not driver.find_element(By.ID, "v2SeamControls").is_displayed()
         driver.save_screenshot(os.path.join(SHOT_DIR, "01-empty-state.png"))
         results.append(("01-empty-state", "PASS", "Empty state, tab bar, 100% Local badge visible"))
 
@@ -47,8 +48,16 @@ def run_e2e():
         dims = driver.execute_script("const c = document.getElementById('mainCanvas'); return {w: c.width, h: c.height, hidden: c.hidden};")
         assert not dims["hidden"] and dims["w"] == 760 and dims["h"] >= 900
         init_h = dims["h"]
+        assert driver.find_element(By.ID, "v2SeamControls").is_displayed()
+        for tool_btn_id in ("btnMosaic", "btnArrow", "btnLine", "btnRect", "btnCircle", "btnNumber", "btnText"):
+            driver.find_element(By.ID, tool_btn_id).click()
+            time.sleep(0.08)
+            assert not driver.find_element(By.ID, "v2SeamControls").is_displayed(), f"Seam controls should hide for {tool_btn_id}"
+        driver.find_element(By.ID, "btnSelect").click()
+        time.sleep(0.08)
+        assert driver.find_element(By.ID, "v2SeamControls").is_displayed()
         driver.save_screenshot(os.path.join(SHOT_DIR, "02-demo-loaded.png"))
-        results.append(("02-demo-loaded", "PASS", f"Demo loaded in Tab 1 ({dims['w']}x{init_h})"))
+        results.append(("02-demo-loaded", "PASS", f"Demo loaded in Tab 1 ({dims['w']}x{init_h}) & seam controls restricted to range tool"))
 
         Select(driver.find_element(By.ID, "v2SeamStyle")).select_by_value("jagged")
         canvas = driver.find_element(By.ID, "mainCanvas")
