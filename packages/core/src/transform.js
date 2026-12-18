@@ -38,6 +38,8 @@ export function transformAnnotations(annotations, axis, ranges, maxSpan, seamGap
       next.to = mapPoint(ann.to, axis, ranges, maxSpan, seamGap);
     } else if (ann.pos) {
       next.pos = mapPoint(ann.pos, axis, ranges, maxSpan, seamGap);
+    } else if (Array.isArray(ann.points)) {
+      next.points = ann.points.map((pt) => mapPoint(pt, axis, ranges, maxSpan, seamGap));
     } else if (ann.rect) {
       const r = ann.rect;
       if (axis === "y") {

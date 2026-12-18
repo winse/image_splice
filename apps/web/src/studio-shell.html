@@ -125,6 +125,16 @@
 
         <div class="v2-rail-sep"></div>
 
+        <!-- Freehand Pen: pen nib + smooth curve -->
+        <button id="btnFreehand" class="btn-tool" title="自由画 (P)" disabled>
+          <svg viewBox="0 0 24 24">
+            <path d="M16.8 3.6a2.1 2.1 0 0 1 3 3L9.6 16.8l-4.1 1.1 1.1-4.1L16.8 3.6z" stroke-width="1.8"/>
+            <path d="M14.5 5.9l3 3" stroke-width="1.6"/>
+            <path d="M4 20c2.2 0 3.2-1.4 5.2-1.4s2.8 1.4 5 1.4 3.2-1.2 5.3-1.2" stroke-width="1.7"/>
+          </svg>
+          <span class="v2-key">P</span>
+        </button>
+
         <!-- Arrow: crisp diagonal arrow with filled head -->
         <button id="btnArrow" class="btn-tool" title="画箭头 (A)" disabled>
           <svg viewBox="0 0 24 24">
@@ -323,7 +333,7 @@
           <tr><td>Ctrl / Cmd + X</td><td>剪切选中区间（复制到剪贴板并删除接续）</td></tr>
           <tr><td>F / Esc</td><td>切换最大化工作区（隐藏顶栏与页签）</td></tr>
           <tr><td>Delete / Backspace</td><td>执行区间删除接续 / 删除选中元素</td></tr>
-          <tr><td>S / M / A / L / R / C / N / T</td><td>切换删除区间 / 马赛克 / 箭头 / 线 / 矩形 / 圆 / 数字 / 文字</td></tr>
+          <tr><td>S / M / P / A / L / R / C / N / T</td><td>切换删除区间 / 马赛克 / 自由画 / 箭头 / 线 / 矩形 / 圆 / 数字 / 文字</td></tr>
           <tr><td>Alt + 拖拽</td><td>强制框选删除区间（穿透贴图与标注）</td></tr>
           <tr><td>Space + 拖拽</td><td>平移画布（编辑超长截图时快速定位）</td></tr>
           <tr><td>Ctrl / Cmd + Z / Y</td><td>撤销 / 重做（支持 30 步）</td></tr>

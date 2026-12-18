@@ -49,7 +49,7 @@ def run_e2e():
         assert not dims["hidden"] and dims["w"] == 760 and dims["h"] >= 900
         init_h = dims["h"]
         assert driver.find_element(By.ID, "v2SeamControls").is_displayed()
-        for tool_btn_id in ("btnMosaic", "btnArrow", "btnLine", "btnRect", "btnCircle", "btnNumber", "btnText"):
+        for tool_btn_id in ("btnMosaic", "btnFreehand", "btnArrow", "btnLine", "btnRect", "btnCircle", "btnNumber", "btnText"):
             driver.find_element(By.ID, tool_btn_id).click()
             time.sleep(0.08)
             assert not driver.find_element(By.ID, "v2SeamControls").is_displayed(), f"Seam controls should hide for {tool_btn_id}"
@@ -74,8 +74,16 @@ def run_e2e():
         after_y = driver.execute_script("const c = document.getElementById('mainCanvas'); return {w: c.width, h: c.height};")
         assert after_y["h"] < 800
         tab1_h = after_y["h"]
+        driver.find_element(By.ID, "btnUndo").click()
+        time.sleep(0.35)
+        after_undo = driver.execute_script("const c = document.getElementById('mainCanvas'); return {w: c.width, h: c.height, sh: c.style.height};")
+        assert after_undo["w"] == 760 and after_undo["h"] == init_h, f"Undo should restore height {init_h}, got {after_undo}"
+        driver.find_element(By.ID, "btnRedo").click()
+        time.sleep(0.35)
+        after_redo = driver.execute_script("const c = document.getElementById('mainCanvas'); return {w: c.width, h: c.height};")
+        assert after_redo["w"] == 760 and after_redo["h"] == tab1_h, f"Redo should restore height {tab1_h}, got {after_redo}"
         driver.save_screenshot(os.path.join(SHOT_DIR, "03-jagged-seam-cut.png"))
-        results.append(("03-jagged-seam-cut", "PASS", f"Tab 1 vertical jagged cut: {init_h}px -> {tab1_h}px"))
+        results.append(("03-jagged-seam-cut", "PASS", f"Tab 1 vertical jagged cut + undo/redo: {init_h}px -> {tab1_h}px -> {after_undo['h']}px -> {after_redo['h']}px"))
 
         driver.execute_script("window.prompt = () => '长图教程-1';")
         tab1_el = driver.find_element(By.CSS_SELECTOR, '.v2-tab[data-tab-id="tab_1"]')

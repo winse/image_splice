@@ -143,11 +143,11 @@
       if (el) el.textContent = t(k);
     }
     const titleMap = [
-      [btnSelect, "btnSelect"], [btnMosaic, "btnMosaic"], [btnArrow, "btnArrow"],
-      [btnLine, "btnLine"], [btnRect, "btnRect"], [btnCircle, "btnCircle"],
-      [btnNumber, "btnNumber"], [btnText, "btnText"], [btnZoomReset, "btnZoomReset"],
-      [btnRotateL, "btnRotateL"], [btnRotateR, "btnRotateR"], [btnFlipH, "btnFlipH"],
-      [btnFlipV, "btnFlipV"], [btnReset, "btnReset"]
+      [btnSelect, "btnSelect"], [btnMosaic, "btnMosaic"], [btnFreehand, "btnFreehand"],
+      [btnArrow, "btnArrow"], [btnLine, "btnLine"], [btnRect, "btnRect"],
+      [btnCircle, "btnCircle"], [btnNumber, "btnNumber"], [btnText, "btnText"],
+      [btnZoomReset, "btnZoomReset"], [btnRotateL, "btnRotateL"], [btnRotateR, "btnRotateR"],
+      [btnFlipH, "btnFlipH"], [btnFlipV, "btnFlipV"], [btnReset, "btnReset"]
     ];
     for (const [el, k] of titleMap) {
       if (el) el.title = t(k);
@@ -213,6 +213,7 @@
       else if (ann.type === "line") drawLine(tctx, ann.from, ann.to, ann);
       else if (ann.type === "rect") drawRect(tctx, ann.from, ann.to, ann);
       else if (ann.type === "circle") drawCircle(tctx, ann.from, ann.to, ann);
+      else if (ann.type === "freehand") drawFreehand(tctx, ann.points, ann);
       else if (ann.type === "number") drawNumber(tctx, ann.pos, ann.val, ann.color, ann.size);
       else if (ann.type === "text") drawText(tctx, ann.pos, ann.val, ann.color, ann.size);
     }
@@ -725,6 +726,23 @@
       } else if (hasSelection()) {
         e.preventDefault();
         doCut();
+      }
+    } else if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !e.repeat && imageData) {
+      const toolShortcuts = {
+        s: "range",
+        m: "mosaic",
+        p: "freehand",
+        a: "arrow",
+        l: "line",
+        r: "rect",
+        c: "circle",
+        n: "number",
+        t: "text"
+      };
+      const mappedTool = toolShortcuts[e.key.toLowerCase()];
+      if (mappedTool) {
+        e.preventDefault();
+        setTool(mappedTool);
       }
     }
   });

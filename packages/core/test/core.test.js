@@ -59,7 +59,8 @@ test("coordinate transform shifts annotations and overlays accurately across Y a
   const anns = [
     { type: "arrow", from: { x: 20, y: 250 }, to: { x: 80, y: 310 } },
     { type: "text", pos: { x: 40, y: 300 }, val: "note" },
-    { type: "mosaic", rect: { x: 10, y: 260, w: 120, h: 40 } }
+    { type: "mosaic", rect: { x: 10, y: 260, w: 120, h: 40 } },
+    { type: "freehand", points: [{ x: 15, y: 50 }, { x: 25, y: 150 }, { x: 35, y: 300 }] }
   ];
   const movedY = transformAnnotations(anns, "y", rangesY, 500, 2);
   assert.equal(movedY[0].from.y, 152);
@@ -67,6 +68,7 @@ test("coordinate transform shifts annotations and overlays accurately across Y a
   assert.equal(movedY[1].pos.y, 202);
   assert.equal(movedY[2].rect.y, 162);
   assert.equal(movedY[2].rect.h, 40);
+  assert.deepEqual(movedY[3].points, [{ x: 15, y: 50 }, { x: 25, y: 100 }, { x: 35, y: 202 }]);
 
   const layers = [{ id: 1, x: 320, y: 280 }];
   const movedX = transformPastedImages(layers, "x", [{ start: 100, end: 200 }], 600, 10);

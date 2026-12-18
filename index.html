@@ -362,6 +362,7 @@
       <div class="tool-divider" aria-hidden="true"></div>
       <div class="tool-group">
         <button id="btnMosaic" class="btn-tool" title="矩形马赛克 (M)" disabled>马赛克(M)</button>
+        <button id="btnFreehand" class="btn-tool" title="自由画 (P)" disabled>自由画(P)</button>
         <button id="btnArrow" class="btn-tool" title="画箭头 (A)" disabled>箭头(A)</button>
         <button id="btnLine" class="btn-tool" title="划线 (L)" disabled>线(L)</button>
         <button id="btnRect" class="btn-tool" title="矩形 (R)" disabled>矩形(R)</button>
@@ -440,6 +441,7 @@
     const btnRedo = document.getElementById("btnRedo");
     const btnSelect = document.getElementById("btnSelect");
     const btnMosaic = document.getElementById("btnMosaic");
+    const btnFreehand = document.getElementById("btnFreehand");
     const btnArrow = document.getElementById("btnArrow");
     const btnLine = document.getElementById("btnLine");
     const btnRect = document.getElementById("btnRect");
@@ -494,6 +496,7 @@
     let rectCurrent = null;
     let circleStart = null;
     let circleCurrent = null;
+    let freehandPoints = null;
     let isShiftPressed = false;
     let lastPointerCanvasPoint = null;
     let hasMovedDuringDrag = false;
@@ -536,6 +539,7 @@
     const TOOL_DESCRIPTIONS = {
       range: () => "删除区间选择 - 纵向拖拽删水平条带，横向拖拽删垂直条带，也可选择和移动已添加元素",
       mosaic: () => `马赛克 - 拖拽矩形打码（块大小 ${MOSAIC_BLOCK}px）`,
+      freehand: () => `自由画 - 拖拽自由绘制涂鸦，可调整颜色和粗细（${getStrokeWidth()}px）`,
       arrow: () => `画箭头 - 拖拽绘制箭头，可调整颜色和粗细（${getStrokeWidth()}px）`,
       line: () => `划线 - 拖拽绘制直线，按 Shift 锁定水平，可调整颜色和粗细（${getStrokeWidth()}px）`,
       rect: () => `矩形 - 拖拽绘制矩形，可调整颜色和粗细（${getStrokeWidth()}px）`,
@@ -646,7 +650,7 @@
     }
 
     function getSelectedStrokeAnnotation() {
-      return selectedAnnotation && (selectedAnnotation.type === "line" || selectedAnnotation.type === "arrow" || selectedAnnotation.type === "rect" || selectedAnnotation.type === "circle")
+      return selectedAnnotation && (selectedAnnotation.type === "line" || selectedAnnotation.type === "arrow" || selectedAnnotation.type === "rect" || selectedAnnotation.type === "circle" || selectedAnnotation.type === "freehand")
         ? selectedAnnotation
         : null;
     }
@@ -660,6 +664,7 @@
       if (target.item.type === "arrow") return "箭头";
       if (target.item.type === "rect") return "矩形";
       if (target.item.type === "circle") return "圆形";
+      if (target.item.type === "freehand") return "自由画";
       return "元素";
     }
 
@@ -671,6 +676,12 @@
       if (target.item.type === "number" || target.item.type === "text") {
         const label = target.item.type === "number" ? "数字" : "文字";
         return `${label}位置: x=${Math.round(target.item.pos.x)}, y=${Math.round(target.item.pos.y)}`;
+      }
+      if (target.item.type === "freehand") {
+        const bounds = getAnnotationBounds(target.item);
+        return bounds
+          ? `自由画区域: ${Math.round(bounds.w)}x${Math.round(bounds.h)}px`
+          : `自由画 (${(target.item.points || []).length} 点)`;
       }
       return `${getElementLabel(target)}起点: x=${Math.round(target.item.from.x)}, y=${Math.round(target.item.from.y)}`;
     }
@@ -769,6 +780,7 @@
       rectCurrent = null;
       circleStart = null;
       circleCurrent = null;
+      freehandPoints = null;
     }
 
     function updateButtons() {
@@ -778,6 +790,7 @@
 
       btnSelect.disabled = !hasImage;
       btnMosaic.disabled = !hasImage;
+      if (btnFreehand) btnFreehand.disabled = !hasImage;
       btnArrow.disabled = !hasImage;
       btnLine.disabled = !hasImage;
       btnRect.disabled = !hasImage;
@@ -792,6 +805,10 @@
       btnSelect.setAttribute("aria-pressed", hasImage && currentTool === "range");
       btnMosaic.classList.toggle("active", hasImage && currentTool === "mosaic");
       btnMosaic.setAttribute("aria-pressed", hasImage && currentTool === "mosaic");
+      if (btnFreehand) {
+        btnFreehand.classList.toggle("active", hasImage && currentTool === "freehand");
+        btnFreehand.setAttribute("aria-pressed", hasImage && currentTool === "freehand");
+      }
       btnArrow.classList.toggle("active", hasImage && currentTool === "arrow");
       btnArrow.setAttribute("aria-pressed", hasImage && currentTool === "arrow");
       btnLine.classList.toggle("active", hasImage && currentTool === "line");
@@ -820,6 +837,7 @@
       }
 
       const showStroke = hasImage && (
+        currentTool === "freehand" ||
         currentTool === "line" ||
         currentTool === "arrow" ||
         currentTool === "rect" ||
@@ -952,13 +970,15 @@
         const url = URL.createObjectURL(blob);
         const img = new Image();
         img.onload = () => {
+          const targetW = img.naturalWidth || width;
+          const targetH = img.naturalHeight || height;
           const tmp = document.createElement("canvas");
-          tmp.width = width;
-          tmp.height = height;
+          tmp.width = targetW;
+          tmp.height = targetH;
           const tctx = tmp.getContext("2d");
-          tctx.drawImage(img, 0, 0, width, height);
+          tctx.drawImage(img, 0, 0, targetW, targetH);
           URL.revokeObjectURL(url);
-          resolve(tctx.getImageData(0, 0, width, height));
+          resolve(tctx.getImageData(0, 0, targetW, targetH));
         };
         img.onerror = (e) => {
           URL.revokeObjectURL(url);
@@ -976,37 +996,63 @@
       };
     }
 
+    function createSnapshotSync() {
+      const snap = captureCurrentState();
+      const width = imageData.width;
+      const height = imageData.height;
+      const canToBlob = typeof HTMLCanvasElement !== "undefined" && typeof HTMLCanvasElement.prototype.toBlob === "function";
+      snap.width = width;
+      snap.height = height;
+      snap.blob = null;
+      snap.data = canToBlob ? null : cloneImageData(imageData);
+      snap.blobPromise = canToBlob
+        ? imageDataToBlob(imageData).then((blob) => {
+            snap.blob = blob;
+            return blob;
+          })
+        : null;
+      return snap;
+    }
+
     async function buildUndoSnapshot() {
+      const width = imageData.width;
+      const height = imageData.height;
+      const anns = structuredClone(annotations);
+      const layers = clonePastedImages(pastedImages);
+      const counter = numberCounter;
       const blob = await imageDataToBlob(imageData);
       return {
         blob,
-        width: imageData.width,
-        height: imageData.height,
-        anns: structuredClone(annotations),
-        layers: clonePastedImages(pastedImages),
-        counter: numberCounter
+        width,
+        height,
+        anns,
+        layers,
+        counter
       };
     }
 
     async function restoreFromSnapshot(snap) {
-      const data = await blobToImageData(snap.blob, snap.width, snap.height);
+      const blob = snap.blob || (snap.blobPromise ? await snap.blobPromise : null);
+      const data = blob
+        ? await blobToImageData(blob, snap.width, snap.height)
+        : (snap.data ? cloneImageData(snap.data) : new ImageData(snap.width, snap.height));
       canvas.width = data.width;
       canvas.height = data.height;
-      syncCanvasDisplaySize();
       imageData = data;
+      syncCanvasDisplaySize();
       annotations = structuredClone(snap.anns || []);
       pastedImages = clonePastedImages(snap.layers || []);
       numberCounter = snap.counter || 1;
     }
 
     async function applyImageState(nextState) {
-      if (nextState.blob) {
+      if (nextState.blob || nextState.blobPromise) {
         await restoreFromSnapshot(nextState);
       } else if (nextState.data) {
         canvas.width = nextState.data.width;
         canvas.height = nextState.data.height;
-        syncCanvasDisplaySize();
         imageData = cloneImageData(nextState.data);
+        syncCanvasDisplaySize();
       }
       annotations = structuredClone(nextState.anns || annotations || []);
       pastedImages = clonePastedImages(nextState.layers || pastedImages || []);
@@ -1022,17 +1068,11 @@
 
     function pushUndoState() {
       if (!imageData) return;
-      const snap = captureCurrentState();
-      const blobPromise = imageDataToBlob(imageData);
-      blobPromise.then((blob) => {
-        snap.blob = blob;
-        snap.width = imageData.width;
-        snap.height = imageData.height;
-        undoStack.push(snap);
-        while (undoStack.length > MAX_HISTORY) undoStack.shift();
-        redoStack.length = 0;
-        updateButtons();
-      });
+      const snap = createSnapshotSync();
+      undoStack.push(snap);
+      while (undoStack.length > MAX_HISTORY) undoStack.shift();
+      redoStack.length = 0;
+      updateButtons();
     }
 
     function clearHistory() {
@@ -1098,6 +1138,8 @@
           if (rect) wanted.set("dragInfo", `矩形尺寸: ${rect.w} x ${rect.h}px`);
         } else if (dragType === "circle" && circleStart && circleCurrent) {
           wanted.set("dragInfo", `圆半径: ${Math.round(Math.hypot(circleCurrent.x - circleStart.x, circleCurrent.y - circleStart.y))}px`);
+        } else if (dragType === "freehand" && freehandPoints && freehandPoints.length > 0) {
+          wanted.set("dragInfo", `自由画: ${freehandPoints.length} 点`);
         }
       }
       const selectedElement = getSelectedElement();
@@ -1123,6 +1165,7 @@
     function getToolName(tool) {
       if (tool === "range") return "删除区间";
       if (tool === "mosaic") return "矩形马赛克";
+      if (tool === "freehand") return "自由画";
       if (tool === "arrow") return "画箭头";
       if (tool === "line") return "划线";
       if (tool === "rect") return "矩形";
@@ -1321,6 +1364,11 @@
         if (ann.type === "number" || ann.type === "text") {
           ann.pos.x -= dx;
           ann.pos.y -= dy;
+        } else if (ann.type === "freehand" && Array.isArray(ann.points)) {
+          for (const pt of ann.points) {
+            pt.x -= dx;
+            pt.y -= dy;
+          }
         } else {
           ann.from.x -= dx;
           ann.from.y -= dy;
@@ -1456,6 +1504,24 @@
         maxX = ann.from.x + rx;
         minY = ann.from.y - ry;
         maxY = ann.from.y + ry;
+      } else if (ann.type === "freehand") {
+        const pts = ann.points || [];
+        if (pts.length === 0) return null;
+        minX = pts[0].x;
+        maxX = pts[0].x;
+        minY = pts[0].y;
+        maxY = pts[0].y;
+        for (let i = 1; i < pts.length; i++) {
+          if (pts[i].x < minX) minX = pts[i].x;
+          if (pts[i].x > maxX) maxX = pts[i].x;
+          if (pts[i].y < minY) minY = pts[i].y;
+          if (pts[i].y > maxY) maxY = pts[i].y;
+        }
+        const pad = Math.max(4, getAnnotationStroke(ann).width / 2 + 2);
+        minX -= pad;
+        maxX += pad;
+        minY -= pad;
+        maxY += pad;
       } else {
         minX = Math.min(ann.from.x, ann.to.x);
         maxX = Math.max(ann.from.x, ann.to.x);
@@ -1472,7 +1538,7 @@
           { x: ann.to.x, y: ann.to.y, type: "to" }
         ];
       }
-      if (ann.type === "number" || ann.type === "text") {
+      if (ann.type === "number" || ann.type === "text" || ann.type === "freehand") {
         return [];
       }
       const bounds = getAnnotationBounds(ann);
@@ -1726,6 +1792,14 @@
         } else if (draggingAnnotation.type === "number" || draggingAnnotation.type === "text") {
           draggingAnnotation.pos.x = p.x - dragAnnotationOffset.x;
           draggingAnnotation.pos.y = p.y - dragAnnotationOffset.y;
+        } else if (draggingAnnotation.type === "freehand") {
+          const dx = p.x - dragAnnotationOffset.x;
+          const dy = p.y - dragAnnotationOffset.y;
+          for (const pt of draggingAnnotation.points || []) {
+            pt.x += dx;
+            pt.y += dy;
+          }
+          dragAnnotationOffset = { x: p.x, y: p.y };
         } else {
           const dx = p.x - dragAnnotationOffset.x;
           const dy = p.y - dragAnnotationOffset.y;
@@ -1875,6 +1949,12 @@
           width: getStrokeWidth()
         });
       }
+      if (selecting && dragType === "freehand" && freehandPoints && freehandPoints.length > 0) {
+        drawFreehand(ctx, freehandPoints, {
+          color: getStrokeColor(),
+          width: getStrokeWidth()
+        });
+      }
     }
 
     function drawShape(pCtx, type, from, to, style = {}) {
@@ -1916,6 +1996,39 @@
     }
     function drawCircle(pCtx, from, to, style = {}) {
       drawShape(pCtx, 'circle', from, to, style);
+    }
+
+    function drawFreehand(pCtx, points, style = {}) {
+      if (!Array.isArray(points) || points.length === 0) return;
+      const { color, width } = getAnnotationStroke(style);
+      pCtx.save();
+      pCtx.strokeStyle = color;
+      pCtx.fillStyle = color;
+      pCtx.lineWidth = width;
+      pCtx.lineCap = "round";
+      pCtx.lineJoin = "round";
+      if (points.length === 1) {
+        pCtx.beginPath();
+        pCtx.arc(points[0].x, points[0].y, Math.max(1, width / 2), 0, Math.PI * 2);
+        pCtx.fill();
+      } else if (points.length === 2) {
+        pCtx.beginPath();
+        pCtx.moveTo(points[0].x, points[0].y);
+        pCtx.lineTo(points[1].x, points[1].y);
+        pCtx.stroke();
+      } else {
+        pCtx.beginPath();
+        pCtx.moveTo(points[0].x, points[0].y);
+        for (let i = 1; i < points.length - 1; i++) {
+          const midX = (points[i].x + points[i + 1].x) / 2;
+          const midY = (points[i].y + points[i + 1].y) / 2;
+          pCtx.quadraticCurveTo(points[i].x, points[i].y, midX, midY);
+        }
+        const last = points[points.length - 1];
+        pCtx.lineTo(last.x, last.y);
+        pCtx.stroke();
+      }
+      pCtx.restore();
     }
 
     function getPreviewRectEnd(start, current, shift) {
@@ -2006,6 +2119,7 @@
       line: (pCtx, ann) => drawLine(pCtx, ann.from, ann.to, ann),
       rect: (pCtx, ann) => drawRect(pCtx, ann.from, ann.to, ann),
       circle: (pCtx, ann) => drawCircle(pCtx, ann.from, ann.to, ann),
+      freehand: (pCtx, ann) => drawFreehand(pCtx, ann.points, ann),
       number: (pCtx, ann) => drawNumber(pCtx, ann.pos, ann.val, ann.color, ann.size),
       text: (pCtx, ann) => drawText(pCtx, ann.pos, ann.val, ann.color, ann.size)
     };
@@ -2054,6 +2168,16 @@
         type: "circle",
         from: { ...from },
         to: { ...to },
+        color: getStrokeColor(),
+        width: getStrokeWidth()
+      });
+    }
+
+    function drawFreehandOnImage(points) {
+      if (!Array.isArray(points) || points.length === 0) return;
+      annotations.push({
+        type: "freehand",
+        points: points.map((pt) => ({ x: pt.x, y: pt.y })),
         color: getStrokeColor(),
         width: getStrokeWidth()
       });
@@ -2128,7 +2252,7 @@
       }
       for (const ann of annotations) {
         if (isSelectedElement("annotation", ann)) {
-          if (ann.type === "number" || ann.type === "text") {
+          if (ann.type === "number" || ann.type === "text" || ann.type === "freehand") {
             const bounds = getAnnotationBounds(ann);
             if (bounds) {
               ctx.save();
@@ -2164,7 +2288,7 @@
       }
       for (const ann of annotations) {
         if (isSelectedElement("annotation", ann)) {
-          if (ann.type === "number" || ann.type === "text") {
+          if (ann.type === "number" || ann.type === "text" || ann.type === "freehand") {
             const bounds = getAnnotationBounds(ann);
             if (bounds) {
               ctx.save();
@@ -2218,6 +2342,17 @@
             const distNorm = Math.sqrt((dx / rx) ** 2 + (dy / ry) ** 2);
             const avgR = (rx + ry) / 2;
             if (Math.abs(distNorm - 1) * avgR < threshold) return ann;
+          }
+        } else if (ann.type === "freehand") {
+          const pts = ann.points || [];
+          if (pts.length === 0) continue;
+          const threshold = Math.max(10, getAnnotationStroke(ann).width / 2 + 6);
+          if (pts.length === 1) {
+            if (Math.hypot(p.x - pts[0].x, p.y - pts[0].y) < threshold) return ann;
+          } else {
+            for (let j = 0; j < pts.length - 1; j++) {
+              if (isPointNearSegment(p, pts[j], pts[j + 1], threshold)) return ann;
+            }
           }
         }
       }
@@ -2368,7 +2503,13 @@
       const p = getCanvasPoint(e);
       lastHoverKey = null;
 
-      const hit = e.altKey ? null : findElementAt(p);
+      const hit = e.altKey
+        ? null
+        : (currentTool === "freehand"
+            ? (selectedAnnotation && selectedAnnotation.type === "freehand" && findAnnotationAt(p) === selectedAnnotation
+                ? { kind: "annotation", item: selectedAnnotation }
+                : null)
+            : findElementAt(p));
       hasMovedDuringDrag = false;
       if (hit && startDraggingElement(hit, p)) {
         scheduleRender();
@@ -2383,6 +2524,8 @@
       if (activeTool === "mosaic") {
         mosaicStart = p;
         mosaicCurrent = p;
+      } else if (activeTool === "freehand") {
+        freehandPoints = [{ x: p.x, y: p.y }];
       } else if (activeTool === "arrow") {
         arrowStart = p;
         arrowCurrent = p;
@@ -2460,10 +2603,16 @@
 
       if (!selecting) {
         if (shouldHitTest(e, p)) {
-          const hit = e.altKey ? null : findElementAt(p);
+          const hit = e.altKey
+            ? null
+            : (currentTool === "freehand"
+                ? (selectedAnnotation && selectedAnnotation.type === "freehand" && findAnnotationAt(p) === selectedAnnotation
+                    ? { kind: "annotation", item: selectedAnnotation }
+                    : null)
+                : findElementAt(p));
           const key = hit
             ? `${hit.kind}:${hit.item === selectedAnnotation || hit.item === selectedPastedImage ? "sel" : "unsel"}:${hit.handle || ""}`
-            : (e.altKey ? "alt-none" : "none");
+            : (e.altKey ? "alt-none" : (currentTool === "freehand" ? "freehand-draw" : "none"));
           if (key !== lastHoverKey) {
             lastHoverKey = key;
             if (hit && hit.handle) {
@@ -2478,7 +2627,7 @@
             } else if (hit) {
               canvas.style.cursor = "move";
             } else {
-              canvas.style.cursor = e.altKey ? "crosshair" : "default";
+              canvas.style.cursor = (e.altKey || currentTool === "freehand") ? "crosshair" : "default";
             }
           }
         }
@@ -2487,6 +2636,13 @@
 
       if (dragType === "mosaic") {
         mosaicCurrent = p;
+      } else if (dragType === "freehand") {
+        if (freehandPoints) {
+          const last = freehandPoints[freehandPoints.length - 1];
+          if (!last || Math.hypot(p.x - last.x, p.y - last.y) >= 1.5) {
+            freehandPoints.push({ x: p.x, y: p.y });
+          }
+        }
       } else if (dragType === "arrow") {
         arrowCurrent = p;
       } else if (dragType === "line") {
@@ -2579,6 +2735,19 @@
         }
         circleStart = null;
         circleCurrent = null;
+      } else if (dragType === "freehand") {
+        selecting = false;
+        if (freehandPoints && freehandPoints.length > 0) {
+          const endPt = getCanvasPoint(e);
+          const last = freehandPoints[freehandPoints.length - 1];
+          if (last && Math.hypot(endPt.x - last.x, endPt.y - last.y) >= 1) {
+            freehandPoints.push({ x: endPt.x, y: endPt.y });
+          }
+          pushUndoState();
+          drawFreehandOnImage(freehandPoints);
+          setStatus("已添加自由画");
+        }
+        freehandPoints = null;
       } else {
         const dir = cutDirectionLocked ? cutDirection : resolveCutDirection(false);
         const isPlainClick = dragMode === "replace" && dir === null;
@@ -2637,9 +2806,16 @@
       rectCurrent = null;
       circleStart = null;
       circleCurrent = null;
+      freehandPoints = null;
+      lastHoverKey = null;
+      canvas.style.cursor = tool === "freehand" ? "crosshair" : "default";
 
       if (tool !== "range") {
         clearSelection();
+      }
+
+      if (tool === "freehand") {
+        clearSelectedElement();
       }
 
       setStatus(`当前工具已切换为: ${getToolName(tool)}`);
@@ -2649,6 +2825,7 @@
 
     btnSelect.addEventListener("click", () => setTool("range"));
     btnMosaic.addEventListener("click", () => setTool("mosaic"));
+    if (btnFreehand) btnFreehand.addEventListener("click", () => setTool("freehand"));
     btnArrow.addEventListener("click", () => setTool("arrow"));
     btnLine.addEventListener("click", () => setTool("line"));
     btnRect.addEventListener("click", () => setTool("rect"));
@@ -2848,6 +3025,10 @@
         } else if (ann.type === "arrow" || ann.type === "line" || ann.type === "rect" || ann.type === "circle") {
           ann.from[k] = calculateNewCoord(axis, ann.from[k], ranges, limit);
           ann.to[k] = calculateNewCoord(axis, ann.to[k], ranges, limit);
+        } else if (ann.type === "freehand" && Array.isArray(ann.points)) {
+          for (const pt of ann.points) {
+            pt[k] = calculateNewCoord(axis, pt[k], ranges, limit);
+          }
         }
       }
     }
@@ -2859,54 +3040,58 @@
       }
     }
 
+    let historyBusy = false;
+
     btnReset.addEventListener("click", async () => {
-      if (!originalData) return;
+      if (historyBusy || !originalData) return;
       if (!confirm("确定要恢复到初始图片？所有未保存的更改将丢失。")) return;
-      pushUndoState();
-      const blob = await imageDataToBlob(originalData);
-      applyImageState({
-        blob,
-        width: originalData.width,
-        height: originalData.height,
-        anns: [],
-        layers: [],
-        counter: 1
-      });
-      setStatus(`已恢复初始图片: ${canvas.width} x ${canvas.height}`);
+      historyBusy = true;
+      try {
+        pushUndoState();
+        const blob = await imageDataToBlob(originalData);
+        await applyImageState({
+          blob,
+          width: originalData.width,
+          height: originalData.height,
+          anns: [],
+          layers: [],
+          counter: 1
+        });
+        setStatus(`已恢复初始图片: ${canvas.width} x ${canvas.height}`);
+      } finally {
+        historyBusy = false;
+        updateButtons();
+      }
     });
 
     btnUndo.addEventListener("click", async () => {
-      if (!imageData || undoStack.length === 0) return;
-      const currentBlob = await imageDataToBlob(imageData);
-      redoStack.push({
-        blob: currentBlob,
-        width: imageData.width,
-        height: imageData.height,
-        anns: structuredClone(annotations),
-        layers: clonePastedImages(pastedImages),
-        counter: numberCounter
-      });
-      const prev = undoStack.pop();
-      applyImageState(prev);
-      setStatus(`已撤销，剩余可撤销 ${undoStack.length} 步`);
-      updateButtons();
+      if (historyBusy || !imageData || undoStack.length === 0) return;
+      historyBusy = true;
+      try {
+        const currentSnap = createSnapshotSync();
+        const prev = undoStack.pop();
+        redoStack.push(currentSnap);
+        await applyImageState(prev);
+        setStatus(`已撤销，剩余可撤销 ${undoStack.length} 步`);
+      } finally {
+        historyBusy = false;
+        updateButtons();
+      }
     });
 
     btnRedo.addEventListener("click", async () => {
-      if (!imageData || redoStack.length === 0) return;
-      const currentBlob = await imageDataToBlob(imageData);
-      undoStack.push({
-        blob: currentBlob,
-        width: imageData.width,
-        height: imageData.height,
-        anns: structuredClone(annotations),
-        layers: clonePastedImages(pastedImages),
-        counter: numberCounter
-      });
-      const next = redoStack.pop();
-      applyImageState(next);
-      setStatus(`已重做，剩余可重做 ${redoStack.length} 步`);
-      updateButtons();
+      if (historyBusy || !imageData || redoStack.length === 0) return;
+      historyBusy = true;
+      try {
+        const currentSnap = createSnapshotSync();
+        const next = redoStack.pop();
+        undoStack.push(currentSnap);
+        await applyImageState(next);
+        setStatus(`已重做，剩余可重做 ${redoStack.length} 步`);
+      } finally {
+        historyBusy = false;
+        updateButtons();
+      }
     });
 
     btnSave.addEventListener("click", () => {
@@ -2990,7 +3175,7 @@
         selectedAnnotation.color = color;
         scheduleRender();
       }
-      if (currentTool === "arrow" || currentTool === "line" || currentTool === "rect" || currentTool === "circle") {
+      if (currentTool === "arrow" || currentTool === "line" || currentTool === "rect" || currentTool === "circle" || currentTool === "freehand") {
         setStatus(`${getToolName(currentTool)}样式已更新：${getStrokeWidth()}px ${color.toUpperCase()}`);
       }
     });
@@ -3010,7 +3195,7 @@
         }
         scheduleRender();
       }
-      if (currentTool === "arrow" || currentTool === "line" || currentTool === "rect" || currentTool === "circle") {
+      if (currentTool === "arrow" || currentTool === "line" || currentTool === "rect" || currentTool === "circle" || currentTool === "freehand") {
         setStatus(`${getToolName(currentTool)}样式已更新：${width}px ${getStrokeColor().toUpperCase()}`);
       }
     });
