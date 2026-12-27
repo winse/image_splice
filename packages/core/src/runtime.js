@@ -250,26 +250,37 @@ globalThis.ImageSpliceCore = (() => {
 
   // Validate structure before decoding. The caller must still decode every
   // image and verify the base dimensions before publishing a new document.
-  function validateProjectPayload(payload) {
-    const invalid = error => ({ valid: false, error });
-    if (!payload || typeof payload !== "object") return invalid("Invalid JSON payload");
+  function validateProjectPayload(payload, { editable = false } = {}) {
+    const invalid = (errorCode, error, errorArgs = {}) => ({ valid: false, error, errorCode, errorArgs });
+    if (!payload || typeof payload !== "object") return invalid("invalidProject", "Invalid JSON payload");
     if (payload.schemaVersion !== PROJECT_SCHEMA_VERSION) {
-      return invalid(`Unsupported schemaVersion: ${payload.schemaVersion}`);
+      const version = payload.schemaVersion;
+      if (typeof version !== "string" && typeof version !== "number") {
+        return invalid("invalidProject", "Missing or invalid schemaVersion");
+      }
+      return invalid("unsupportedVersion", `Unsupported schemaVersion: ${version}`, { version });
     }
     if (!positiveInt(payload.canvas?.width) || !positiveInt(payload.canvas?.height)) {
-      return invalid("Missing or invalid canvas dimensions");
+      return invalid("invalidCanvas", "Missing or invalid canvas dimensions");
     }
-    if (!imageUrl(payload.baseImageDataUrl)) return invalid("Missing or invalid baseImageDataUrl");
-    if (!Array.isArray(payload.annotations)) return invalid("annotations must be an array");
-    const bad = payload.annotations.findIndex(ann => !validAnnotation(ann));
-    if (bad >= 0) return invalid(`Invalid annotation ${bad + 1}`);
+    if (!imageUrl(payload.baseImageDataUrl)) return invalid("invalidBaseImage", "Missing or invalid baseImageDataUrl");
+    if (!Array.isArray(payload.annotations)) return invalid("invalidAnnotations", "annotations must be an array");
+    for (const [i, ann] of payload.annotations.entries()) {
+      const index = i + 1;
+      if (!validAnnotation(ann)) return invalid("invalidAnnotation", `Invalid annotation ${index}`, { index });
+      // Core supports geometry transforms on legacy mosaic rectangles. The
+      // editor only renders pixelation already applied to the base bitmap.
+      if (editable && ann.type === "mosaic") {
+        return invalid("unsupportedMosaic", `Annotation ${index}: unsupported vector mosaic`, { index });
+      }
+    }
     const { overlays = [] } = payload;
-    if (!Array.isArray(overlays)) return invalid("overlays must be an array");
+    if (!Array.isArray(overlays)) return invalid("invalidOverlays", "overlays must be an array");
     for (const [index, layer] of overlays.entries()) {
       if (!validPoint(layer) || !imageUrl(layer.dataUrl) ||
           (layer.width !== undefined && !positiveInt(layer.width)) ||
           (layer.height !== undefined && !positiveInt(layer.height))) {
-        return invalid(`Invalid overlay ${index + 1}`);
+        return invalid("invalidOverlay", `Invalid overlay ${index + 1}`, { index: index + 1 });
       }
     }
     return { valid: true };

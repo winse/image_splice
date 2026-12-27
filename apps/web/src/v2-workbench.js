@@ -518,7 +518,7 @@
   }
 
   async function loadProjectPayload(payload, token, record = null) {
-    const check = validateProjectPayload(payload);
+    const check = validateProjectPayload(payload, { editable: true });
     if (!check.valid) throw new Error(check.error);
     const img = await loadImageSource(payload.baseImageDataUrl);
     if (img.naturalWidth !== payload.canvas.width || img.naturalHeight !== payload.canvas.height) {

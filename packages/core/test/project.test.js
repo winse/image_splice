@@ -21,6 +21,20 @@ test("legacy v2 projects may omit overlays and optional IDs", () => {
   assert.equal(validateProjectPayload(saved).valid, true);
 });
 
+test("editable projects reject unrenderable vector mosaics with their position", () => {
+  const mosaic = { type: "mosaic", rect: { x: 10, y: 10, w: 50, h: 30 } };
+  const payload = {
+    ...v2, annotations: [{ type: "number", pos: { x: 25, y: 40 }, val: 1 }, mosaic]
+  };
+  // The geometry API continues to support these records outside the editor.
+  assert.equal(validateProjectPayload(payload).valid, true);
+  const check = validateProjectPayload(payload, { editable: true });
+  assert.equal(check.valid, false);
+  assert.equal(check.errorCode, "unsupportedMosaic");
+  assert.deepEqual(check.errorArgs, { index: 2 });
+  assert.match(check.error, /mosaic/i);
+});
+
 test("bad dimensions, invalid geometry and a malformed second overlay reject the entire project", () => {
   const overlay = { x: 2, y: 5, width: 16, height: 16, dataUrl: image };
   for (const patch of [
