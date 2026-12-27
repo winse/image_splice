@@ -1,14 +1,20 @@
 # ImageSplice 逐项修复计划
 
-第七版　·　**审计后复验**　·　[原计划](https://github.com/winse/image_splice/blob/be394c7/docs/repair-plan.md)　·　[旧版](https://github.com/winse/image_splice/tree/7fc5ad8)　·　[代码与测试差异](https://github.com/winse/image_splice/compare/7fc5ad8...18568c4)
+第七版　·　**审计后复验**　·　[原计划](https://github.com/winse/image_splice/blob/be394c7/docs/repair-plan.md)　·　[旧版](https://github.com/winse/image_splice/tree/7fc5ad8)　·　[代码与测试差异](https://github.com/winse/image_splice/compare/7fc5ad8...e3df620)
 
 目标是让用户在剪接、撤销、切页和保存之后，仍能取回预期的像素、标注和可编辑贴图。保留现有 v2 工程、每页签最多 50 步历史、静态部署、零运行时依赖，以及无需安装外部 npm 包的 `npm run verify`。
+
+## 发布验收
+
+[线上工作台](https://winse.github.io/image_splice/)　·　[发布提交 e3df620](https://github.com/winse/image_splice/commit/e3df620c65f0edeaf1b377e14f666def00dd3c11)　·　[成功流水线](https://github.com/winse/image_splice/actions/runs/52164733083)
+
+核心测试 16 项、Windows 隔离浏览器 52 项、Linux X11 原生剪贴板 3 项、故障记录自检和 20 项复制剪切矩阵均通过。线上 13 个审计场景重试后全部通过。线上三个静态文件与本地构建逐字节一致。
 
 ## 本轮结论
 
 审计时，旧版的 42 条原始检查中有 11 条存在反例。修复后用相同样本和故障条件重测，13 个场景（包含正常对照）均符合预期。最严重的反例是后台粘贴分配画布失败时，原页图像和两栈被清空。现在失败后原页仍为 400×240，选区、标注和历史保留，另一页保持 280×180。
 
-验收对应代码 `18568c4`。构建的 `dist/index.html` 为 259,051 字节，SHA-256 为 `81ead3ba509184f3b7d7178c7816654ea8121da54b8cfd3c8bc4d3fecbd163b2`。测试使用合成图片和隔离的草稿库，未访问真实用户数据。命令和环境配置见[成品页测试说明](../tests/e2e/README.md)。发布结果以对应提交的 [GitHub Actions](https://github.com/winse/image_splice/actions/workflows/pages.yml) 为准。
+验收对应代码 `e3df620`，运行时优化在 `18568c4` 完成。构建的 `dist/index.html` 为 259,051 字节，SHA-256 为 `81ead3ba509184f3b7d7178c7816654ea8121da54b8cfd3c8bc4d3fecbd163b2`。测试使用合成图片和隔离的草稿库，未访问真实用户数据。命令和环境配置见[成品页测试说明](../tests/e2e/README.md)。发布结果以对应提交的 [GitHub Actions](https://github.com/winse/image_splice/actions/workflows/pages.yml) 为准。
 
 ### 逐任务复验
 
