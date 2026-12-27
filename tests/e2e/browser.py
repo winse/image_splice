@@ -48,12 +48,12 @@ class PagesHandler(SimpleHTTPRequestHandler):
 
 
 @contextmanager
-def site():
+def site(handler_class=PagesHandler):
     if not (DIST / "index.html").is_file():
         raise FileNotFoundError(f"Missing {DIST}/index.html. Run npm run verify first.")
 
     def handler(*args):
-        return PagesHandler(*args, directory=str(DIST))
+        return handler_class(*args, directory=str(DIST))
 
     with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
         thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -127,9 +127,13 @@ class Evidence(unittest.TextTestResult):
 
 
 class BrowserTest(unittest.TestCase):
+    handler = PagesHandler
+    headless = True
+    clipboard_probe = CLIPBOARD
+
     @classmethod
     def setUpClass(cls):
-        cls.url = cls.enterClassContext(site())
+        cls.url = cls.enterClassContext(site(cls.handler))
 
     def setUp(self):
         self.files = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="splice-inputs-")))
@@ -139,7 +143,8 @@ class BrowserTest(unittest.TestCase):
         options = webdriver.ChromeOptions()
         if os.getenv("CHROME_BIN"):
             options.binary_location = os.environ["CHROME_BIN"]
-        options.add_argument("--headless=new")
+        if self.headless:
+            options.add_argument("--headless=new")
         options.add_argument("--window-size=1600,1300")
         options.add_argument("--disable-background-networking")
         options.add_argument("--disable-dev-shm-usage")
@@ -160,7 +165,8 @@ class BrowserTest(unittest.TestCase):
     def navigate(self):
         self.cdp("Network.enable")
         self.cdp("Network.setBlockedURLs", urls=["https://*", "wss://*", "ws://*"])
-        self.cdp("Page.addScriptToEvaluateOnNewDocument", source=CLIPBOARD)
+        if self.clipboard_probe:
+            self.cdp("Page.addScriptToEvaluateOnNewDocument", source=self.clipboard_probe)
         self.driver.get(self.url)
         self.wait.until(lambda d: self.el("btnEmptyDemo").is_displayed())
 

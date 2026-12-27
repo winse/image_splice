@@ -21,3 +21,15 @@ npm run test:e2e
 每个用例由 ChromeDriver 建立全新的临时浏览器配置和下载目录。测试从临时回环 HTTP 服务下的 `/image_splice/` 加载构建文件，禁用外部站点请求。用例内切换窗口或刷新时共享该用例的 IndexedDB。剪贴板写入使用内存替身，通过实际生成的 PNG 校验透明度、颜色和尺寸。触控使用 Chromium 触摸事件模拟，真实跨应用剪贴板和真机触控仍须单独验证。
 
 样本 `fixtures/legacy.isplice.json` 与 `fixtures/legacy.draft.json` 来自基线 `5f35b03` 的工程导出与 IndexedDB 保存流程，使用合成底图、两张重叠贴图、序号、文字和笔迹。其他样本由 Pillow 按已知像素值生成。测试失败时保存截图、异常、浏览器日志、画布尺寸、输入文件和已下载的输出。CI 只上传通过测试的同一份 Pages 文件，失败时上传诊断材料并跳过部署。
+
+## 在 Linux 上验证原生剪贴板
+
+安装前述测试依赖、Chrome 或 Chromium、匹配的 ChromeDriver，以及系统包 `xvfb`、`xclip`。构建完成后，从仓库根目录运行以下命令。
+
+```bash
+python tests/e2e/x11_clipboard.py
+```
+
+两项测试各自启动一个独立的 Xvfb 显示服务，启动失败直接报错。第一项通过浏览器写入原生剪贴板，在独立的 xclip 进程中读取 PNG，随后在空页签按 Ctrl+V，比对下载的每个像素。第二项通过 HTTP Permissions-Policy 禁止网页写入剪贴板，检查剪切蓝色选区后应用内粘贴为蓝图，系统粘贴仍是外部程序放入的红图，原页撤销后恢复全部像素。
+
+常规的 `npm run test:e2e` 保留隔离的剪贴板替身，适用于 Windows 和无图形界面的测试环境。

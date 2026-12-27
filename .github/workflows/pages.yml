@@ -24,6 +24,13 @@ jobs:
         run: npm run test:e2e
         env:
           E2E_ARTIFACTS: ${{ runner.temp }}/e2e-failures
+      - name: Verify native clipboard in an isolated X11 display
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends xvfb xclip
+          python tests/e2e/x11_clipboard.py
+        env:
+          E2E_ARTIFACTS: ${{ runner.temp }}/e2e-failures
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
