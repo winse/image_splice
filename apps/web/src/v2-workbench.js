@@ -346,15 +346,8 @@
 
   function pasteFromInAppClipboard() {
     if (!inAppClipboard) return;
-    const token = tokenOf();
-    const point = lastPointerCanvasPoint && { ...lastPointerCanvasPoint };
-    loadImageSource(inAppClipboard.dataUrl).then((img) => {
-      runOnDocument(token, () => {
-        if (!imageData) loadImageToCanvas(img);
-        else appendImageToCanvas(img, point);
-        setStatus(t("pastedFromInApp"));
-      });
-    }).catch((error) => setStatus(error.message || t("imageFailed")));
+    const copy = inAppClipboard;
+    return queueImage(() => loadImageSource(copy.dataUrl), () => setStatus(t("pastedFromInApp")));
   }
 
   // Safari-safe: construct ClipboardItem synchronously with a Blob Promise inside user gesture
@@ -503,22 +496,19 @@
 
   async function loadImageFile(file) {
     if (!file) return;
-    const token = tokenOf();
-    const point = lastPointerCanvasPoint && { ...lastPointerCanvasPoint };
     try {
       if (file.name.toLowerCase().endsWith(".json") || file.type === "application/json") {
+        const token = tokenOf();
         await loadProjectPayload(JSON.parse(await file.text()), token);
       } else if (file.type.startsWith("image/")) {
-        const url = URL.createObjectURL(file);
-        try {
-          const img = await loadImageSource(url);
-          runOnDocument(token, () => {
-            if (imageData) appendImageToCanvas(img, point);
-            else loadImageToCanvas(img);
-          });
-        } finally {
-          URL.revokeObjectURL(url);
-        }
+        await queueImage(async () => {
+          const url = URL.createObjectURL(file);
+          try {
+            return await loadImageSource(url);
+          } finally {
+            URL.revokeObjectURL(url);
+          }
+        });
       } else {
         setStatus(t("imageFailed"));
       }
@@ -1295,6 +1285,13 @@
     if (!isCurrent(token)) return;
     if (activeTabId === token.tabId) return commit();
     const foreground = getActiveTab();
+    const target = documentFor(token);
+    // restoreTabState transfers ownership to the editor. Keep the original
+    // document and its history intact until this background commit succeeds.
+    const before = { ...target };
+    const working = {
+      ...target, undoStack: target.undoStack.slice(), redoStack: target.redoStack.slice()
+    };
     saveActiveTabState();
     // Background completion must not consume an in-progress foreground gesture.
     const foregroundGesture = {
@@ -1307,11 +1304,14 @@
     try {
       gesture = null;
       propertyEdit = null;
-      restoreTabState(documentFor(token));
       draggingAnnotation = draggingPastedImage = null;
+      restoreTabState(working);
       const result = commit();
       saveActiveTabState();
       return result;
+    } catch (error) {
+      Object.assign(target, before);
+      throw error;
     } finally {
       restoreTabState(foreground);
       ({

@@ -365,6 +365,108 @@ class Editing(BrowserTest):
 
 
 class Storage(BrowserTest):
+    def hold_pastes(self, widths):
+        self.js("""
+            window.nativeDecode ??= HTMLImageElement.prototype.decode;
+            window.nativeRevoke ??= URL.revokeObjectURL.bind(URL);
+            window.gates = {};
+            const widths = arguments[1];
+            window.pasteDone = 0;
+            HTMLImageElement.prototype.decode = async function() {
+              await nativeDecode.call(this);
+              if (this.src.startsWith('blob:') && widths.includes(this.naturalWidth)) {
+                await new Promise(resolve => { gates[this.naturalWidth] = resolve; });
+              }
+            };
+            URL.revokeObjectURL = url => { pasteDone++; nativeRevoke(url); };
+            for (const url of arguments[0]) {
+              const bytes = Uint8Array.from(atob(url.split(',')[1]), c => c.charCodeAt(0));
+              const data = new DataTransfer();
+              data.items.add(new File([bytes], 'test.png', {type:'image/png'}));
+              window.dispatchEvent(new ClipboardEvent('paste', {clipboardData:data, cancelable:true}));
+            }""", [image_url(bands(w, 13)) for w in widths], widths)
+        self.wait.until(lambda d: self.js("return Object.keys(gates).length") == len(widths))
+
+    def test_background_paste_failure_is_atomic(self):
+        self.load(bands(400, 240))
+        self.click("btnFreehand")
+        self.drag((20, 30), (80, 50))
+        self.click("btnFlipH")
+        self.frame()
+        self.click("btnUndo")
+        self.wait.until(lambda d: self.el("btnRedo").is_enabled())
+        self.click("btnSelect")
+        self.drag((50, 80), (50, 120))
+        original = self.png()
+        state = """return [annotations, cuts, undoStack.length, redoStack.length,
+                   __v2Tabs.getTabsSummary().find(tab => tab.active)]"""
+        before = self.js(state)
+        self.assertEqual(before[2:4], [1, 1])
+        self.hold_pastes([17])
+        self.click("btnV2AddTab")
+        self.load(bands(280, 180))
+        self.click("btnFreehand")
+        self.drag((20, 45), (100, 45))
+        other, other_png = self.js(state), self.png()
+        self.js("""
+            const get = HTMLCanvasElement.prototype.getContext;
+            HTMLCanvasElement.prototype.getContext = function(...args) {
+              if (this.width === 17 && this.height === 13) {
+                HTMLCanvasElement.prototype.getContext = get;
+                window.failedAllocation = true;
+                return null;
+              }
+              return get.apply(this, args);
+            };
+            gates[17]()""")
+        self.wait.until(lambda d: self.js("return !!window.failedAllocation"))
+        self.frame()
+        self.assertEqual(self.js(state), other)
+        self.assertEqual(self.png(), other_png)
+        self.tab(1)
+        self.assertEqual(self.js(state), before)
+        self.assertEqual(self.png(), original)
+        self.click("btnRedo")
+        self.wait.until(lambda d: self.js("return redoStack.length === 0"))
+        self.assertEqual(self.png().getpixel((0, 0)), original.getpixel((399, 0)))
+
+    def test_pastes_commit_in_request_order(self):
+        self.load(bands(400, 240))
+        self.hold_pastes([17, 25])
+        self.js("gates[25]()")
+        self.frame()
+        self.assertEqual(self.js("return pastedImages.length"), 0)
+        self.js("gates[17]()")
+        self.wait.until(lambda d: self.js("return pasteDone === 2 && pastedImages.length === 2"))
+        layers = self.project()["overlays"]
+        self.assertEqual([decode(layer["dataUrl"]) for layer in layers], [bands(17, 13), bands(25, 13)])
+        self.click("btnUndo")
+        self.wait.until(lambda d: self.js("return pastedImages.length === 1"))
+        self.assertEqual(self.project()["overlays"][0]["width"], 17)
+        self.click("btnUndo")
+        self.wait.until(lambda d: self.js("return !pastedImages.length"))
+        self.assertEqual(self.png(), bands(400, 240))
+
+    def test_queued_pastes_follow_first_image_but_not_a_reused_tab(self):
+        self.hold_pastes([40, 16])
+        self.js("gates[40](); gates[16]()")
+        self.wait.until(lambda d: self.js("return pastedImages.length === 1"))
+        doc = self.project()
+        self.assertEqual(decode(doc["baseImageDataUrl"]), bands(40, 13))
+        self.assertEqual(decode(doc["overlays"][0]["dataUrl"]), bands(16, 13))
+        self.hold_pastes([17, 25])
+        self.css(".v2-tab-close").click()
+        self.driver.switch_to.alert.accept()
+        self.wait.until(lambda d: self.el("btnEmptyDemo").is_displayed())
+        # Force a different, populated document into the recycled tab.
+        self.load(bands(160, 130))
+        self.js("pasteDone = 0; gates[25](); gates[17]()")
+        self.wait.until(lambda d: self.js("return pasteDone >= 2"))
+        self.frame()
+        self.assertEqual(self.png(), bands(160, 130))
+        self.assertEqual(self.project()["overlays"], [])
+        self.assertFalse(self.el("btnUndo").is_enabled())
+
     def test_transaction_rollback(self):
         result = self.driver.execute_async_script("""
             const done = arguments[0];

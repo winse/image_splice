@@ -2175,36 +2175,78 @@
       return !!document.querySelector(".v2-modal-backdrop.open");
     }
 
-    async function handlePaste(event) {
+    // Decode in parallel, then commit in request order per document. Only our
+    // own successful commits advance the expected version. A separate edit,
+    // close or replacement invalidates the outstanding requests.
+    const imageQueues = new WeakMap();
+    function queueImage(prepare, onSuccess) {
+      const token = documentToken();
+      const pointer = lastPointerCanvasPoint && { ...lastPointerCanvasPoint };
+      let queue = imageQueues.get(token.identity);
+      if (!queue || queue.token.version !== token.version) {
+        queue = { token, tail: Promise.resolve() };
+        imageQueues.set(token.identity, queue);
+      }
+      const prepared = Promise.resolve().then(prepare).then(
+        source => ({ source }), error => ({ error })
+      );
+      const next = queue.tail.then(async () => {
+        const result = await prepared;
+        const current = queue.token;
+        try {
+          const advanced = inDocument(current, () => {
+            if ("error" in result) throw result.error;
+            if (gesture) cancelCanvasGesture();
+            if (imageData) appendImageToCanvas(result.source, pointer);
+            else loadImageToCanvas(result.source);
+            onSuccess?.();
+            return documentToken();
+          });
+          if (!advanced) return;
+          // The first image in a blank tab creates its document identity.
+          if (current.identity !== advanced.identity) {
+            imageQueues.delete(current.identity);
+            imageQueues.set(advanced.identity, queue);
+          }
+          queue.token = advanced;
+        } catch (error) {
+          // Reporting an error should never swap another tab into view.
+          reportFailure(error);
+        }
+      }).finally(() => {
+        const key = queue.token.identity;
+        if (queue.tail === next && imageQueues.get(key) === queue) imageQueues.delete(key);
+      });
+      queue.tail = next;
+      return next;
+    }
+
+    function handlePaste(event) {
       if (event.defaultPrevented || typing(event) || editorModalOpen()) return;
       const item = [...(event.clipboardData?.items || [])].find(it => it.type.startsWith("image/"));
       const file = item?.getAsFile();
       if (!file) return;
       event.preventDefault();
-      const token = documentToken();
-      const pointer = lastPointerCanvasPoint && { ...lastPointerCanvasPoint };
-      const url = URL.createObjectURL(file);
-      try {
-        const img = new Image();
-        img.src = url;
-        await img.decode();
-        const scale = Math.min(1, Math.sqrt((4096 * 4096) / (img.naturalWidth * img.naturalHeight)));
-        let source = img;
-        if (scale < 1) {
-          source = newSurface(Math.max(1, Math.round(img.naturalWidth * scale)),
+      let resized = null;
+      return queueImage(async () => {
+        const url = URL.createObjectURL(file);
+        try {
+          const img = new Image();
+          img.src = url;
+          await img.decode();
+          const scale = Math.min(1, Math.sqrt((4096 * 4096) / (img.naturalWidth * img.naturalHeight)));
+          if (scale === 1) return img;
+          const source = newSurface(Math.max(1, Math.round(img.naturalWidth * scale)),
             Math.max(1, Math.round(img.naturalHeight * scale)));
           source.getContext("2d").drawImage(img, 0, 0, source.width, source.height);
+          resized = source.width + " × " + source.height;
+          return source;
+        } finally {
+          URL.revokeObjectURL(url);
         }
-        inDocument(token, () => {
-          if (imageData) appendImageToCanvas(source, pointer);
-          else loadImageToCanvas(source);
-          if (scale < 1) setStatus(lang("图片已自动缩放至 ", "Image resized to ") + source.width + " × " + source.height);
-        });
-      } catch (error) {
-        inDocument(token, () => reportFailure(error));
-      } finally {
-        URL.revokeObjectURL(url);
-      }
+      }, () => {
+        if (resized) setStatus(lang("图片已自动缩放至 ", "Image resized to ") + resized);
+      });
     }
 
     function getCanvasY(event) {
