@@ -71,11 +71,15 @@ class Studio(BrowserTest):
         self.click("btnEmptyDemo")
         self.size(760, 980)
         self.assertTrue(self.el("v2SeamControls").is_displayed())
-        for tool in ("Mosaic", "Freehand", "Arrow", "Line", "Rect", "Circle", "Number", "Text"):
-            self.click("btn" + tool)
-            self.assertFalse(self.el("v2SeamControls").is_displayed(), tool)
-        self.click("btnSelect")
-        self.assertTrue(self.el("v2SeamControls").is_displayed())
+        # Tool buttons update on the next animation frame. The seam controls
+        # alone cannot distinguish two consecutive non-selection tools.
+        for tool in ("Mosaic", "Freehand", "Arrow", "Line", "Rect", "Circle", "Number", "Text", "Select"):
+            button = "btn" + tool
+            self.click(button)
+            self.wait.until(
+                lambda d: self.el(button).get_dom_attribute("aria-pressed") == "true"
+                and self.el("v2SeamControls").is_displayed() == (tool == "Select"),
+                f"Expected {tool} to be active and seam controls visible only for Select")
         self.assertEqual(self.el("v2SeamStyle").get_property("value"), "none")
         self.drag((150, 290), (150, 630))
         self.keys(Keys.DELETE)
@@ -751,12 +755,13 @@ class EditorInput(BrowserTest):
         self.assertFalse(self.el("v2HelpModal").is_displayed())
         self.size(200, 90)
         self.click("btnText")
+        self.click("textAnnotationInput")
+        self.assertEqual(self.driver.switch_to.active_element, self.el("textAnnotationInput"))
         self.js("""
-            const field = arguments[0];
-            field.focus();
+            const field = document.activeElement;
             field.dispatchEvent(new ClipboardEvent('paste', {bubbles:true, cancelable:true}));
             field.dispatchEvent(new KeyboardEvent('keydown', {key:'z', ctrlKey:true, bubbles:true}));
-        """, self.el("textAnnotationInput"))
+        """)
         self.frame()
         self.assertFalse(self.el("btnRedo").is_enabled())
         self.assertEqual(self.project()["overlays"], [])
