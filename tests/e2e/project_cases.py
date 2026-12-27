@@ -69,7 +69,7 @@ class ProjectCases(BrowserTest):
         self.assertEqual(self.clipboard(), layer.transpose(Image.Transpose.ROTATE_270))
         for _ in range(2):
             ActionChains(self.driver).key_down(Keys.CONTROL).send_keys("x").key_up(Keys.CONTROL).perform()
-            self.frame()
+            self.wait.until(lambda d: not self.el("btnQuickDelete").is_displayed())
         self.assertEqual(self.js("return clipboardProbe.attempts"), 2)
         self.assertFalse(self.el("btnQuickDelete").is_displayed())
         self.assertEqual([o["id"] for o in self.project()["overlays"]], ids[:2])

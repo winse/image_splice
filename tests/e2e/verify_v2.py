@@ -8,6 +8,9 @@ from selenium.webdriver.common.action_chains import ActionChains
 from selenium.webdriver.common.keys import Keys
 
 from browser import BrowserTest, Evidence, FIXTURES, decode, image_url
+from clipboard_cases import ClipboardRecovery
+from interaction_cases import Interaction
+from project_cases import ProjectCases
 
 
 BLUE = (40, 115, 137, 255)
@@ -466,6 +469,79 @@ class Storage(BrowserTest):
         self.assertEqual(self.png(), bands(160, 130))
         self.assertEqual(self.project()["overlays"], [])
         self.assertFalse(self.el("btnUndo").is_enabled())
+
+    def test_draft_write_in_flight_quota_and_deleted_record(self):
+        original = bands(180, 130)
+        self.load(original)
+        self.js("""
+            const save = saveDraftRecord;
+            saveDraftRecord = (...args) => {
+              saveDraftRecord = save;
+              return new Promise((resolve, reject) => {
+                window.finishDraft = () => save(...args).then(resolve, reject);
+              });
+            };
+        """)
+        self.save_draft("Before rotation")
+        self.wait.until(lambda d: self.js("return !!window.finishDraft"))
+        self.click("btnRotateR")
+        self.size(130, 180)
+        self.js("finishDraft()")
+        self.wait.until(lambda d: self.js("return !!__v2Tabs.getTabsSummary()[0].draftId"))
+        initial = self.drafts()
+        self.assertEqual(decode(initial[0]["payload"]["baseImageDataUrl"]), original)
+        self.assertTrue(self.js("return __v2Tabs.getTabsSummary()[0].dirty"))
+        self.js("""
+            const put = IDBObjectStore.prototype.put;
+            IDBObjectStore.prototype.put = function() {
+              IDBObjectStore.prototype.put = put;
+              throw new DOMException("Quota exhausted", "QuotaExceededError");
+            };
+        """)
+        self.save_draft("No space")
+        self.wait.until(lambda d: self.el("btnV2RecoveryExport").is_displayed())
+        self.assertEqual(self.drafts(), initial)
+        first = self.driver.current_window_handle
+        self.driver.switch_to.new_window("tab")
+        self.navigate()
+        self.click("btnV2Drafts")
+        self.wait.until(lambda d: self.js("return !!document.querySelector('[data-act=delete]')"))
+        self.css("[data-act=delete]").click()
+        self.driver.switch_to.alert.accept()
+        self.wait.until(lambda d: not self.drafts())
+        self.driver.switch_to.window(first)
+        self.save_draft("Must not resurrect")
+        self.wait.until(lambda d: self.el("btnV2SaveAs").is_displayed())
+        self.assertEqual(self.drafts(), [])
+        self.assertEqual(self.png(), original.transpose(Image.Transpose.ROTATE_270))
+
+    def test_rename_and_save_interleave(self):
+        # Impose a known transaction creation order while both operations are
+        # pending. A late rename must keep the pixels committed by the writer.
+        result = self.driver.execute_async_script("""
+            const done = arguments[0];
+            async function check() {
+              const old = await saveDraftRecord({id:'d', title:'A', payload:{value:1}});
+              const open = openDraftsDb;
+              let release;
+              openDraftsDb = () => {
+                openDraftsDb = open;
+                return new Promise((resolve, reject) => {
+                  release = () => open().then(resolve, reject);
+                });
+              };
+              const renaming = renameDraftRecord('d', 'C');
+              const updated = await saveDraftRecord({...old, payload:{value:2}}, old.revision);
+              release();
+              await renaming;
+              const [actual] = await listDrafts();
+              let conflict;
+              try { await saveDraftRecord(updated, updated.revision); }
+              catch (e) { conflict = e.name; }
+              return [actual.title, actual.payload.title, actual.payload.value, conflict];
+            }
+            check().then(done, e => done(String(e)));""")
+        self.assertEqual(result, ["C", "C", 2, "DraftConflict"])
 
     def test_transaction_rollback(self):
         result = self.driver.execute_async_script("""
