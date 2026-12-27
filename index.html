@@ -1638,8 +1638,7 @@
       return true;
     }
 
-    function deleteSelectedElement() {
-      const target = getSelectedElement();
+    function deleteSelectedElement(target = getSelectedElement()) {
       if (!target || !imageData) return false;
       try {
         const layers = pastedImages.filter(item => item !== target.item);
@@ -2857,12 +2856,13 @@
       };
     }
 
-    function doCut() {
-      if (!imageData || !hasSelection()) return false;
+    function doCut(selection = cuts) {
+      if (!imageData) return false;
       const style = window.__v2SeamStyle || (window.__v2Documents ? "none" : "solid");
       const gap = core.getSeamGapSize(style);
-      const steps = ["Y", "X"].filter(k => cuts[k].length)
-        .map(k => ({ axis: k.toLowerCase(), plan: core.planCut(cuts[k], AXIS_LIMIT[k](), gap) }));
+      const steps = ["Y", "X"].filter(k => selection[k]?.length)
+        .map(k => ({ axis: k.toLowerCase(), plan: core.planCut(selection[k], AXIS_LIMIT[k](), gap) }));
+      if (!steps.length) return false;
       if (steps.some(step => !step.plan)) {
         setStatus(lang("无法删除整张图片，请缩小选区。", "Select less than the whole image."));
         return false;

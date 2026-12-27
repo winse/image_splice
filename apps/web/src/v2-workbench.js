@@ -268,6 +268,7 @@
   }
 
   let inAppClipboard = null;
+  let clipboardRequest = 0;
 
   function clipboardTarget(cut) {
     const axes = ["Y", "X"].filter((axis) => cuts[axis].length);
@@ -314,34 +315,108 @@
     return out;
   }
 
-  // Synchronous preparation keeps clipboard.write inside the initiating gesture.
-  // The system clipboard is best-effort and never triggers a second deletion.
+  // Decode the exact local payload, including its alpha channel. Comparing
+  // bounded strips catches a valid but blank/wrong PNG without another full
+  // canvas-sized pixel array for a long screenshot.
+  async function verifyClipboardImage(source, dataUrl) {
+    const image = new Image();
+    image.src = dataUrl;
+    await image.decode();
+    const { width, height } = source;
+    if (image.naturalWidth !== width || image.naturalHeight !== height) {
+      throw new Error(t("extractionFailed"));
+    }
+    const strip = newSurface(width, Math.min(256, height));
+    const original = source.getContext("2d");
+    const decoded = strip.getContext("2d");
+    decoded.globalCompositeOperation = "copy";
+    for (let y = 0; y < height; y += strip.height) {
+      const rows = Math.min(strip.height, height - y);
+      decoded.drawImage(image, 0, y, width, rows, 0, 0, width, rows);
+      const a = original.getImageData(0, y, width, rows).data;
+      const b = decoded.getImageData(0, 0, width, rows).data;
+      for (let i = 0; i < a.length; i += 4) {
+        // Firefox and WebKit round colour on PNG decode. Compare in
+        // premultiplied space (one level opaque, two translucent), alpha exact.
+        const alpha = a[i + 3];
+        const tolerance = alpha === 255 ? 255 : 2 * 255;
+        if (alpha !== b[i + 3] || Math.abs(a[i] - b[i]) * alpha > tolerance ||
+            Math.abs(a[i + 1] - b[i + 1]) * alpha > tolerance ||
+            Math.abs(a[i + 2] - b[i + 2]) * alpha > tolerance) {
+          throw new Error(t("extractionFailed"));
+        }
+      }
+    }
+    if (original.isContextLost?.() || decoded.isContextLost?.()) throw new Error(t("extractionFailed"));
+    strip.width = source.width = 0;
+  }
+
+  function clipboardBlob(dataUrl) {
+    const payload = dataUrl.slice("data:image/png;base64,".length);
+    if (!payload.startsWith("iVBORw0KGgo")) throw new Error(t("extractionFailed"));
+    let bytes;
+    if (Uint8Array.fromBase64) {
+      bytes = Uint8Array.fromBase64(payload);
+    } else {
+      const binary = atob(payload);
+      bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    }
+    // Some decoders accept truncated PNGs. Require the complete IEND chunk.
+    const end = [0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130];
+    if (end.some((byte, i) => bytes[bytes.length - end.length + i] !== byte)) {
+      throw new Error(t("extractionFailed"));
+    }
+    return new Blob([bytes], { type: "image/png" });
+  }
+
   async function copyCanvasToClipboard(cut = false) {
     if (!imageData) return;
+    const request = ++clipboardRequest;
     try {
+      if (gesture) throw new Error(t("copyCanceled"));
       const token = tokenOf();
       const target = clipboardTarget(cut);
+      // Selection changes do not increment the document's edit version.
+      const { X, Y } = cuts;
+      const layer = selectedPastedImage;
+      const mark = selectedAnnotation;
       const source = extractSelectedRegionCanvas(target);
       const dataUrl = encodedImage(source);
+      const blob = clipboardBlob(dataUrl);
       const { width, height } = source;
-      if (!isCurrent(token)) return;
-      if (cut) {
-        const removed = target.kind === "strips" ? doCut() : deleteSelectedElement();
-        if (!removed) return;
-        window.__v2LastCutRegion = { width, height };
-      }
-      const copy = { dataUrl, width, height };
-      inAppClipboard = copy;
-      window.__v2InAppClipboard = { width, height };
-      btnPasteLocal.hidden = false;
-      btnPasteLocal.disabled = false;
-      const copied = await writeCanvasToOSClipboard(source);
-      if (copy === inAppClipboard) {
+      const ready = verifyClipboardImage(source, dataUrl).then(() => {
+        if (request !== clipboardRequest) throw new Error(t("copyCanceled"));
+        const committed = runOnDocument(token, () => {
+          if (gesture || cuts.X !== X || cuts.Y !== Y ||
+              selectedPastedImage !== layer || selectedAnnotation !== mark) return;
+          if (!cut) return true;
+          return target.kind === "strips"
+            ? doCut({ [target.axis]: target.ranges })
+            : deleteSelectedElement(target);
+        });
+        if (!committed) throw new Error(t(committed === false ? "extractionFailed" : "copyCanceled"));
+        if (cut) window.__v2LastCutRegion = { width, height };
+        inAppClipboard = { dataUrl, width, height };
+        window.__v2InAppClipboard = { width, height };
+        btnPasteLocal.hidden = false;
+        btnPasteLocal.disabled = false;
+        return blob;
+      });
+      // Ask for clipboard access inside the user gesture (required by Safari).
+      // The OS gets bytes only after validation and a successful local commit.
+      // A denied OS write never retries a cut or rolls back the local copy.
+      const writing = writeToOSClipboard(ready);
+      await ready;
+      const copied = await writing;
+      if (request === clipboardRequest) {
         const success = cut ? "cutCopiedOk" : (target.kind === "whole" ? "copiedOk" : "copiedRegionOk");
         setStatus(t(copied ? success : "copiedInAppOnly"));
       }
     } catch (error) {
-      setStatus(error.message || t("extractionFailed"));
+      if (request === clipboardRequest) {
+        setStatus(error.name === "EncodingError" ? t("extractionFailed") : error.message || t("extractionFailed"));
+      }
     }
   }
   btnCopy.addEventListener("click", () => copyCanvasToClipboard());
@@ -354,24 +429,13 @@
     return queueImage(() => loadImageSource(copy.dataUrl), () => setStatus(t("pastedFromInApp")));
   }
 
-  // Safari-safe: construct ClipboardItem synchronously with a Blob Promise inside user gesture
-  function writeCanvasToOSClipboard(canvasEl) {
-    if (!canvasEl || !navigator.clipboard || !window.ClipboardItem) {
-      return Promise.resolve(false);
-    }
+  async function writeToOSClipboard(ready) {
     try {
-      const blobPromise = new Promise((resolve, reject) => {
-        canvasEl.toBlob((blob) => {
-          if (blob) resolve(blob);
-          else reject(new Error("toBlob returned null"));
-        }, "image/png");
-      });
-      return navigator.clipboard
-        .write([new ClipboardItem({ "image/png": blobPromise })])
-        .then(() => true)
-        .catch(() => false);
+      if (!navigator.clipboard || !window.ClipboardItem) return false;
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": ready })]);
+      return true;
     } catch (_err) {
-      return Promise.resolve(false);
+      return false;
     }
   }
 
