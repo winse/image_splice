@@ -2037,8 +2037,10 @@
       annotations.push({ id: nextElementId("ann"), type: "text", pos: { ...pos }, val: textVal, color: getStrokeColor(), size });
     }
 
-    function drawLayers(g, layers) {
+    function drawLayers(g, layers, area) {
       for (const layer of layers) {
+        if (area && (layer.x >= area.x + area.width || layer.x + layer.width <= area.x ||
+            layer.y >= area.y + area.height || layer.y + layer.height <= area.y)) continue;
         g.drawImage(getPastedImageSource(layer), layer.x, layer.y, layer.width, layer.height);
       }
     }
@@ -2073,7 +2075,7 @@
       const { x, y, width, height } = view;
       ctx.clearRect(x, y, width, height);
       ctx.drawImage(baseLayerCanvas, x, y, width, height, x, y, width, height);
-      drawLayers(ctx, pastedImages);
+      drawLayers(ctx, pastedImages, view);
     }
 
     function visibleCanvasArea(padding = 0) {
@@ -2092,9 +2094,35 @@
     }
 
     function renderArea() {
-      // Include an antialiasing margin while dragging. Repaint the entire image on commit.
-      return gesture && cachedPixels === imageData ? visibleCanvasArea(2) :
-        { x: 0, y: 0, width: canvas.width, height: canvas.height };
+      // Repaint the full image on commit, cancellation and base replacement.
+      if (!gesture || cachedPixels !== imageData) {
+        return { x: 0, y: 0, width: canvas.width, height: canvas.height };
+      }
+      const view = visibleCanvasArea(2);
+      const layer = draggingPastedImage;
+      if (!layer) return view;
+
+      // A committed edit replaces the layer array or advances the document
+      // version. During this gesture only the dragged rectangle can change.
+      const { identity, version } = documentToken();
+      const { x, y, width, height } = layer;
+      const last = gesture.lastPaint;
+      gesture.lastPaint = {
+        identity, version, pixels: imageData, layers: pastedImages, id: layer.id,
+        zoom: zoomScale, view, x, y, width, height
+      };
+      if (!last || last.identity !== identity || last.version !== version ||
+          last.pixels !== imageData || last.layers !== pastedImages || last.id !== layer.id ||
+          last.zoom !== zoomScale || last.view.x !== view.x || last.view.y !== view.y ||
+          last.view.width !== view.width || last.view.height !== view.height) return view;
+
+      // Allow space for the resize handle, outline and antialiasing.
+      const left = Math.max(view.x, Math.floor(Math.min(x, last.x)) - 12);
+      const top = Math.max(view.y, Math.floor(Math.min(y, last.y)) - 12);
+      const right = Math.min(view.x + view.width, Math.ceil(Math.max(x + width, last.x + last.width)) + 12);
+      const bottom = Math.min(view.y + view.height, Math.ceil(Math.max(y + height, last.y + last.height)) + 12);
+      return right > left && bottom > top
+        ? { x: left, y: top, width: right - left, height: bottom - top } : view;
     }
 
     function render() {

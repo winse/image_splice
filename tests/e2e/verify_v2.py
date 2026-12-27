@@ -287,6 +287,45 @@ class Output(BrowserTest):
 
 
 class Editing(BrowserTest):
+    def test_overlay_drag_repaints_only_intersecting_layers(self):
+        base = bands(400, 240)
+        stamp = Image.new("RGBA", (40, 36), PURPLE)
+        top = Image.new("RGBA", (40, 36), BLUE)
+        self.upload_project(project(base, [
+            layer(stamp, 20, 40), layer(top, 100, 40), layer(top, 300, 130)]))
+        self.size(400, 240)
+        self.js("""
+            window.emitDrag = (name, x) => {
+              const r = canvas.getBoundingClientRect();
+              canvas.dispatchEvent(new PointerEvent(name, {isPrimary:true, pointerId:9,
+                button:0, bubbles:true, clientX:r.x+x, clientY:r.y+55}));
+            };
+            emitDrag("pointerdown", 30);
+        """)
+        self.frame()
+        self.js("""
+            window.layerPaints = [];
+            const draw = ctx.drawImage;
+            ctx.drawImage = function(src, ...args) {
+              const id = pastedImages.findIndex(p => p.source === src);
+              if (id >= 0) layerPaints.push(id);
+              return draw.call(this, src, ...args);
+            };
+            emitDrag("pointermove", 95);
+        """)
+        self.frame()
+        self.assertEqual(self.js("return layerPaints"), [0, 1])
+        self.assertEqual(self.js("""
+            return [30,95,110,320].map(x => [...ctx.getImageData(x, x === 320 ? 145 : 55, 1, 1).data]);
+        """), [[30, 55, 137, 255], list(PURPLE), list(BLUE), list(BLUE)])
+        self.js('emitDrag("pointercancel", 95)')
+        self.frame()
+        expected = base.copy()
+        for source, x, y in ((stamp, 20, 40), (top, 100, 40), (top, 300, 130)):
+            expected.paste(source, (x, y))
+        self.assertEqual(self.png(), expected)
+        self.assertFalse(self.el("btnUndo").is_enabled())
+
     def shortcut(self, letter):
         ActionChains(self.driver).key_down(Keys.CONTROL).send_keys(letter).key_up(Keys.CONTROL).perform()
         self.frame()
