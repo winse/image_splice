@@ -2951,15 +2951,18 @@
 
     // A slider drag or a single typing session is one history entry.
     function editProperty(input, key, value) {
-      const item = selectedAnnotation;
-      if (!item || item[key] === value) return;
+      // The next number is part of both drafts and project snapshots.
+      const counter = key === "counter";
+      const item = counter ? null : selectedAnnotation;
+      if (!imageData || (!counter && !item) || (counter ? numberCounter : item[key]) === value) return;
       if (propertyEdit?.input !== input || propertyEdit.item !== item) {
         pushUndoState();
         propertyEdit = { input, item };
       } else {
         changed();
       }
-      item[key] = value;
+      if (counter) numberCounter = value;
+      else item[key] = value;
       scheduleRender();
     }
     for (const input of [strokeColorInput, strokeWidthInput, numberAnnotationInput, textAnnotationInput]) {
@@ -2981,7 +2984,7 @@
       const value = parseInt(numberAnnotationInput.value, 10);
       if (!Number.isFinite(value)) return;
       if (selectedAnnotation?.type === "number") editProperty(numberAnnotationInput, "val", value);
-      else numberCounter = value;
+      else editProperty(numberAnnotationInput, "counter", value);
     });
     textAnnotationInput.addEventListener("input", () => {
       if (selectedAnnotation?.type === "text") editProperty(textAnnotationInput, "val", textAnnotationInput.value);
