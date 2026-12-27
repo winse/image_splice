@@ -946,6 +946,22 @@
       return clean;
     }
 
+    // History keeps the immutable PNG source and display rectangle, while the
+    // decoded canvas is only a reclaimable cache. Active layers still retain a
+    // strong source so the current document remains synchronous to paint.
+    function historySnapshot(snap) {
+      return {
+        ...snap,
+        layers: snap.layers.map(({ source, ...layer }) => ({
+          ...layer,
+          cache: {
+            width: source?.width, height: source?.height,
+            ref: source && typeof WeakRef === "function" ? new WeakRef(source) : null
+          }
+        }))
+      };
+    }
+
     function createSnapshotSync() {
       return {
         base: versionFor(imageData),
@@ -964,7 +980,7 @@
         throw new Error(lang("无法恢复快照", "Cannot restore snapshot"));
       }
       const layers = snap.layers.map(copyElement);
-      layers.forEach(getPastedImageSource);
+      for (const layer of layers) await restoreLayerSource(layer);
       versions.set(data, base);
       return {
         data, layers, anns: structuredClone(snap.anns), counter: snap.counter,
@@ -995,7 +1011,7 @@
 
     function pushUndoState(snap = createSnapshotSync()) {
       propertyEdit = null;
-      undoStack.push(snap);
+      undoStack.push(historySnapshot(snap));
       while (undoStack.length > MAX_HISTORY) undoStack.shift();
       redoStack.length = 0;
       changed();
@@ -1047,7 +1063,7 @@
             applyImageState(state);
             prev.base.data = state.data;
             from.pop();
-            to.push(current);
+            to.push(historySnapshot(current));
             coolVersion(current.base);
             changed();
             updateButtons();
@@ -1219,8 +1235,7 @@
       return data;
     }
 
-    // Each live layer owns its image. Snapshots share this immutable surface,
-    // so evicting another layer or changing tabs cannot invalidate the source.
+    // Each live layer owns its decoded image and an immutable PNG source.
     function createPastedImageSnapshot(img) {
       const width = img.naturalWidth || img.width;
       const height = img.naturalHeight || img.height;
@@ -1233,10 +1248,33 @@
 
     function getPastedImageSource(layer) {
       const source = layer.source;
-      if (!source?.width || !source.height || source.getContext("2d").isContextLost?.()) {
+      const context = source?.getContext("2d");
+      if (!source?.width || !source.height || !context || context.isContextLost?.()) {
         throw new Error(lang("无法读取贴图 ", "Missing overlay ") + layer.id);
       }
       return source;
+    }
+
+    async function restoreLayerSource(layer) {
+      try {
+        const { width, height, ref } = layer.cache;
+        delete layer.cache;
+        layer.source = ref?.deref();
+        const context = layer.source?.getContext("2d");
+        if (!context || context.isContextLost?.() || layer.source.width !== width || layer.source.height !== height) {
+          if (!layer.src?.startsWith("data:image/png")) throw new Error("PNG");
+          const img = new Image();
+          img.src = layer.src;
+          await img.decode();
+          if (img.naturalWidth !== width || img.naturalHeight !== height) throw new Error("Size");
+          const source = newSurface(width, height);
+          source.getContext("2d").drawImage(img, 0, 0);
+          layer.source = source;
+        }
+        getPastedImageSource(layer);
+      } catch {
+        throw new Error(lang("无法恢复贴图 ", "Cannot restore overlay ") + layer.id);
+      }
     }
 
     function getCanvasPointFromClient(clientX, clientY) {

@@ -789,6 +789,47 @@ class Clipboard(BrowserTest):
 
 
 class History(BrowserTest):
+    def test_overlay_cache_miss_and_retry(self):
+        base = bands(400, 240)
+        image = corners()
+        doc = project(base, [layer(image, 50, 50, 90, 60)])
+        doc["numberCounter"] = 42
+        self.upload_project(doc)
+        self.size(400, 240)
+        before = self.png()
+        self.drag((75, 75), (75, 75))
+        self.keys(Keys.DELETE)
+        self.assertEqual(self.png(), base)
+        snapshot = self.js("""
+            const saved = undoStack.at(-1).layers[0];
+            return [!!saved.source, !!saved.cache, undoStack.length, redoStack.length, saved.id];
+        """)
+        self.assertEqual(snapshot[:4], [False, True, 1, 0])
+        self.js("""
+            undoStack.at(-1).layers[0].cache.ref = null;
+            window.realDecode = HTMLImageElement.prototype.decode;
+            HTMLImageElement.prototype.decode = () => Promise.reject(new Error("cache miss"));
+        """)
+        try:
+            self.click("btnUndo")
+            self.wait.until(lambda d: self.js(
+                "return document.body.innerText.includes(arguments[0])", str(snapshot[4])))
+            self.assertEqual(self.js(
+                "return [pastedImages.length, undoStack.length, redoStack.length, numberCounter]"),
+                [0, 1, 0, 42])
+            self.assertEqual(self.png(), base)
+        finally:
+            self.js("HTMLImageElement.prototype.decode = realDecode")
+        self.click("btnUndo")
+        self.wait.until(lambda d: self.js("return pastedImages.length === 1"))
+        self.assertEqual(self.js("""
+            const p = pastedImages[0];
+            return [p.id, p.source.width, p.source.height, p.width, p.height,
+                    undoStack.length, redoStack.length, numberCounter];
+        """), [snapshot[4], 180, 120, 90, 60, 0, 1, 42])
+        self.assertEqual(self.png(), before)
+        self.assertEqual(decode(self.project()["overlays"][0]["dataUrl"]), image)
+
     def test_empty_blob_keeps_raw_pixels(self):
         self.load(bands(200, 140))
         self.js("""
