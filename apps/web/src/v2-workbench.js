@@ -218,6 +218,7 @@
     textAnnotationInput.placeholder = t("textPrompt");
     for (const [el, key] of [
       [canvas, "canvasLabel"], [tabBarEl, "tabsLabel"], [toolRailEl, "railLabel"],
+      [drawer, "draftsTitle"],
       [strokeColorInput, "colorLabel"], [strokeWidthInput, "widthLabel"],
       [btnDrawerClose, "close"], [btnHelpClose, "close"], [btnExportClose, "close"],
       [document.getElementById("btnV2DismissWarning"), "close"]
@@ -237,13 +238,16 @@
     updateMetrics();
   }
 
+  function usesDefaultText() {
+    return !getActiveTab().textEdited && selectedAnnotation?.type !== "text" &&
+      textAnnotationInput.value === t("textDefault");
+  }
+
   if (btnLang) {
     btnLang.addEventListener("click", () => {
-      const oldText = t("textDefault");
+      const translateText = usesDefaultText();
       currentLang = currentLang === "zh" ? "en" : "zh";
-      if (!getActiveTab().textEdited && !selectedAnnotation && textAnnotationInput.value === oldText) {
-        textAnnotationInput.value = t("textDefault");
-      }
+      if (translateText) textAnnotationInput.value = t("textDefault");
       try { localStorage.setItem("imagesplice_lang", currentLang); } catch (_e) {}
       applyI18n();
       if (drawer.classList.contains("open")) renderDraftsList();
@@ -513,7 +517,7 @@
         setStatus(t("imageFailed"));
       }
     } catch (error) {
-      setStatus(t("badProject") + " · " + error.message);
+      setStatus(t("badProject") + " · " + (error instanceof SyntaxError ? t("invalidJson") : error.message));
     }
   }
 
@@ -538,7 +542,10 @@
 
   async function loadProjectPayload(payload, token, record = null) {
     const check = validateProjectPayload(payload, { editable: true });
-    if (!check.valid) throw new Error(check.error);
+    if (!check.valid) {
+      const message = t(check.errorCode || "invalidProject");
+      throw new Error(message.replace(/\{(index|version)\}/g, (_, key) => check.errorArgs[key]));
+    }
     const img = await loadImageSource(payload.baseImageDataUrl);
     if (img.naturalWidth !== payload.canvas.width || img.naturalHeight !== payload.canvas.height) {
       throw new Error(t("sizeMismatch"));
@@ -1252,7 +1259,8 @@
       cuts: { X: cuts.X, Y: cuts.Y }, selected: selectedElementKey(), lastPointerCanvasPoint,
       scrollLeft: canvasBox.scrollLeft, scrollTop: canvasBox.scrollTop,
       strokeColor: strokeColorInput.value, strokeWidth: strokeWidthInput.value,
-      text: textAnnotationInput.value, number: numberAnnotationInput.value
+      // Resolve untouched labels in the current language when the tab returns.
+      text: usesDefaultText() ? null : textAnnotationInput.value, number: numberAnnotationInput.value
     });
   }
 
