@@ -1200,10 +1200,12 @@
     return documentFor(token)?.version === token.version;
   }
 
-  function markChanged() {
+  function markChanged(revertedVersion) {
     const tab = getActiveTab();
+    // A reverted edit may be clean again, but must never revive stale work.
     tab.version += 1;
-    tabBarEl.querySelector('[data-tab-id="' + tab.id + '"]')?.classList.add("is-dirty");
+    if (tab.savedVersion === revertedVersion) tab.savedVersion = tab.version;
+    tabBarEl.querySelector('[data-tab-id="' + tab.id + '"]')?.classList.toggle("is-dirty", tab.version !== tab.savedVersion);
   }
 
   function replaceDocument() {

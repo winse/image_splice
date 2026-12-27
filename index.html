@@ -447,8 +447,8 @@
       if (token.identity === standalone && token.version === standalone.version) return fn();
     }
 
-    function changed() {
-      if (window.__v2Documents) window.__v2Documents.changed();
+    function changed(revertedVersion) {
+      if (window.__v2Documents) window.__v2Documents.changed(revertedVersion);
       else standalone.version = (standalone.version || 0) + 1;
     }
 
@@ -2954,13 +2954,28 @@
       // The next number is part of both drafts and project snapshots.
       const counter = key === "counter";
       const item = counter ? null : selectedAnnotation;
-      if (!imageData || (!counter && !item) || (counter ? numberCounter : item[key]) === value) return;
-      if (propertyEdit?.input !== input || propertyEdit.item !== item) {
+      const previous = counter ? numberCounter : item?.[key];
+      if (!imageData || (!counter && !item) || previous === value) return;
+      const { version } = documentToken();
+      if (propertyEdit?.input !== input || propertyEdit.item !== item || propertyEdit.version !== version) {
+        // Retain only references until change/blur. Even a full 50-step stack
+        // must be recoverable when a slider returns to its starting position.
+        const edit = {
+          input, item, initial: previous, start: version,
+          undo: undoStack.slice(), redo: redoStack.slice()
+        };
         pushUndoState();
-        propertyEdit = { input, item };
+        propertyEdit = edit;
+      } else if (value === propertyEdit.initial) {
+        undoStack.splice(0, undoStack.length, ...propertyEdit.undo);
+        redoStack.splice(0, redoStack.length, ...propertyEdit.redo);
+        changed(propertyEdit.start);
+        propertyEdit = null;
+        scheduleButtons();
       } else {
         changed();
       }
+      if (propertyEdit) propertyEdit.version = documentToken().version;
       if (counter) numberCounter = value;
       else item[key] = value;
       scheduleRender();
