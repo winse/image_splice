@@ -2,7 +2,14 @@
   let savedLang = null; try { savedLang = localStorage.getItem("imagesplice_lang"); } catch (_e) {}
   let currentLang = savedLang || (navigator.language && navigator.language.toLowerCase().startsWith("zh") ? "zh" : "en");
   if (!I18N[currentLang]) currentLang = "zh";
-  let currentDraftId = null;
+  const { serializeProject, validateProjectPayload } = window.ImageSpliceCore;
+  let panMode = false;
+  const btnPasteLocal = document.getElementById("btnV2PasteLocal");
+  const btnPan = document.getElementById("btnV2Pan");
+  const btnMore = document.getElementById("btnV2More");
+  const overflow = document.getElementById("v2Overflow");
+  const btnSaveAs = document.getElementById("btnV2SaveAs");
+  const warningEl = document.getElementById("v2SaveWarning");
   let isSpacePanning = false;
   let panStart = null;
 
@@ -26,7 +33,6 @@
   const btnEmptyUpload = document.getElementById("btnEmptyUpload");
 
   const drawer = document.getElementById("v2DraftsDrawer");
-  const drawerBackdrop = document.getElementById("v2DrawerBackdrop");
   const drawerList = document.getElementById("v2DraftsList");
   const btnDrawerClose = document.getElementById("btnV2DrawerClose");
 
@@ -61,6 +67,7 @@
   function applySeamStyle(nextStyle, opts) {
     const normalized = VALID_SEAM_STYLES.has(nextStyle) ? nextStyle : "none";
     const persist = !opts || opts.persist !== false;
+    const previous = window.__v2SeamStyle;
     window.__v2SeamStyle = normalized;
     if (normalized !== "none") {
       lastVisibleSeamStyle = normalized;
@@ -69,6 +76,7 @@
     if (seamToggle) seamToggle.checked = normalized !== "none";
     if (seamToggleWrap) seamToggleWrap.classList.toggle("is-active", normalized !== "none");
     if (persist) {
+      if (imageData && normalized !== previous) markChanged();
       savedDefaultSeam = normalized;
       try {
         localStorage.setItem("imagesplice_seam_style", normalized);
@@ -84,14 +92,14 @@
       const next = seamToggle.checked ? lastVisibleSeamStyle : "none";
       applySeamStyle(next, { persist: true });
       if (seamSelect) {
-        setStatus(`${t("seamLabel")}: ${seamSelect.options[seamSelect.selectedIndex]?.text || next}`);
+        setStatus(seamSelect.selectedOptions[0]?.text || next);
       }
     });
   }
   if (seamSelect) {
     seamSelect.addEventListener("change", () => {
       applySeamStyle(seamSelect.value, { persist: true });
-      setStatus(`${t("seamLabel")}: ${seamSelect.options[seamSelect.selectedIndex]?.text || seamSelect.value}`);
+      setStatus(seamSelect.selectedOptions[0]?.text || seamSelect.value);
     });
   }
 
@@ -104,6 +112,7 @@
         : Boolean(btnSelect && btnSelect.classList.contains("active"))
     );
     if (btnCopy) btnCopy.disabled = !hasImg;
+    btnPan.disabled = !hasImg;
     if (btnExportMore) btnExportMore.disabled = !hasImg;
     if (btnSaveDraft) btnSaveDraft.disabled = !hasImg;
     if (seamControls) seamControls.hidden = !isRangeTool;
@@ -118,9 +127,13 @@
   // Bilingual UI application
   function applyI18n() {
     document.documentElement.lang = currentLang === "zh" ? "zh-CN" : "en";
+    document.title = currentLang === "zh" ? "ImageSplice · 长图剪接与标注" : "ImageSplice · Splice and annotate";
     if (btnLang) btnLang.textContent = currentLang === "zh" ? "中文 | EN" : "EN | 中文";
     const map = [
       [btnDrafts, "drafts"],
+      [btnPasteLocal, "pasteLocal"], [btnMore, "more"],
+      [btnSaveAs, "draftAs"], [document.getElementById("btnV2RecoveryExport"), "exportNow"],
+      [btnQuickDelete, "remove"], [document.getElementById("v2EmptyHint"), "emptyHint"],
       [btnImport, "importFile"],
       [btnDemo, "demo"],
       [btnHelp, "help"],
@@ -150,7 +163,10 @@
       [btnFlipH, "btnFlipH"], [btnFlipV, "btnFlipV"], [btnReset, "btnReset"]
     ];
     for (const [el, k] of titleMap) {
-      if (el) el.title = t(k);
+      if (el) {
+        el.title = t(k);
+        el.setAttribute("aria-label", t(k));
+      }
     }
     const textMap = [
       ["v2EmptyTitle", "emptyTitle"],
@@ -186,53 +202,152 @@
         if (labelByValue[opt.value]) opt.textContent = `${t("seamLabel")}: ${labelByValue[opt.value]}`;
       });
     }
+    document.querySelector(".v2-shortcut-table").querySelectorAll("tr").forEach((row, i) => {
+      const labels = t("shortcuts")[i];
+      if (labels) Array.from(row.cells).forEach((cell, j) => { cell.textContent = labels[j]; });
+    });
+    Array.from(exportFormat.options).forEach((option, index) => {
+      option.textContent = t("qualityOptions")[index];
+    });
+    textAnnotationInput.placeholder = t("textPrompt");
+    for (const [el, key] of [
+      [canvas, "canvasLabel"], [tabBarEl, "tabsLabel"], [toolRailEl, "railLabel"],
+      [strokeColorInput, "colorLabel"], [strokeWidthInput, "widthLabel"],
+      [btnDrawerClose, "close"], [btnHelpClose, "close"], [btnExportClose, "close"],
+      [document.getElementById("btnV2DismissWarning"), "close"]
+    ]) el.setAttribute("aria-label", t(key));
+    for (const [el, key] of [
+      [btnDrafts, "drafts"], [btnHelp, "help"], [btnCopy, "copy"],
+      [btnMaximize, "maximize"], [btnExitMaximize, "exitMaximize"],
+      [seamToggleWrap, "seamToggle"], [seamSelect, "seamLabel"],
+      [btnUndo, "btnUndo"], [btnRedo, "btnRedo"], [btnSave, "btnSave"]
+    ]) el.title = t(key);
+    document.querySelector('label[for="numberAnnotationInput"]').textContent = t("numberLabel");
+    updatePan();
+    updateSaveWarning();
+    updateRailToggleTitle(toolRailEl.classList.contains("two-col"));
+    renderTabs();
+    clearMetricsCache();
+    updateMetrics();
   }
 
   if (btnLang) {
     btnLang.addEventListener("click", () => {
+      const oldText = t("textDefault");
       currentLang = currentLang === "zh" ? "en" : "zh";
+      if (!getActiveTab().textEdited && !selectedAnnotation && textAnnotationInput.value === oldText) {
+        textAnnotationInput.value = t("textDefault");
+      }
       try { localStorage.setItem("imagesplice_lang", currentLang); } catch (_e) {}
       applyI18n();
-      renderDraftsList();
+      if (drawer.classList.contains("open")) renderDraftsList();
     });
   }
+  textAnnotationInput.addEventListener("input", () => { getActiveTab().textEdited = true; });
 
-  // Render composed canvas helper
   function buildComposedCanvas() {
-    const tempCanvas = document.createElement("canvas");
-    tempCanvas.width = canvas.width;
-    tempCanvas.height = canvas.height;
-    const tctx = tempCanvas.getContext("2d");
-    tctx.putImageData(imageData, 0, 0);
-    for (const layer of pastedImages) {
-      const source = getPastedImageSource(layer);
-      if (source) tctx.drawImage(source, layer.x, layer.y, layer.width, layer.height);
-    }
-    for (const ann of annotations) {
-      if (ann.type === "arrow") drawArrow(tctx, ann.from, ann.to, ann);
-      else if (ann.type === "line") drawLine(tctx, ann.from, ann.to, ann);
-      else if (ann.type === "rect") drawRect(tctx, ann.from, ann.to, ann);
-      else if (ann.type === "circle") drawCircle(tctx, ann.from, ann.to, ann);
-      else if (ann.type === "freehand") drawFreehand(tctx, ann.points, ann);
-      else if (ann.type === "number") drawNumber(tctx, ann.pos, ann.val, ann.color, ann.size);
-      else if (ann.type === "text") drawText(tctx, ann.pos, ann.val, ann.color, ann.size);
-    }
-    return tempCanvas;
+    return createComposedCanvas();
   }
 
-  // Copy PNG to clipboard
-  // Lightweight in-app clipboard fallback for cross-tab paste when OS clipboard is restricted
+  function encodedImage(source, mime = "image/png", quality) {
+    const url = source.toDataURL(mime, quality);
+    if (!url?.startsWith("data:" + mime + ";base64,") || url.length < 32) {
+      throw new Error(t("extractionFailed"));
+    }
+    return url;
+  }
+
   let inAppClipboard = null;
 
-  function saveToInAppClipboard(canvasEl) {
-    if (!canvasEl) return;
-    inAppClipboard = {
-      dataUrl: canvasEl.toDataURL("image/png"),
-      width: canvasEl.width,
-      height: canvasEl.height,
-      timestamp: Date.now()
-    };
-    window.__v2InAppClipboard = { width: canvasEl.width, height: canvasEl.height };
+  function clipboardTarget(cut) {
+    const axes = ["Y", "X"].filter((axis) => cuts[axis].length);
+    if (axes.length > 1) throw new Error(t("mixedCut"));
+    if (axes.length) {
+      const axis = axes[0];
+      const ranges = mergeRanges(cuts[axis]);
+      const length = totalSelectedLength(ranges);
+      const limit = axis === "Y" ? canvas.height : canvas.width;
+      if (length <= 0 || length > limit) throw new Error(t("extractionFailed"));
+      if (cut && length === limit) throw new Error(t("fullCut"));
+      return { kind: "strips", axis, ranges, length };
+    }
+    const selected = getSelectedElement();
+    if (selected?.kind === "pastedImage") return selected;
+    if (cut) throw new Error(t("noCut"));
+    return { kind: "whole" };
+  }
+
+  function extractSelectedRegionCanvas(target) {
+    if (target.kind === "whole") return buildComposedCanvas();
+    const out = document.createElement("canvas");
+    if (target.kind === "pastedImage") {
+      const layer = target.item;
+      const src = getPastedImageSource(layer);
+      if (!src) throw new Error(t("extractionFailed"));
+      out.width = Math.round(layer.width);
+      out.height = Math.round(layer.height);
+      out.getContext("2d").drawImage(src, 0, 0, out.width, out.height);
+    } else {
+      const composed = buildComposedCanvas();
+      const horizontal = target.axis === "Y";
+      out.width = horizontal ? composed.width : target.length;
+      out.height = horizontal ? target.length : composed.height;
+      const context = out.getContext("2d");
+      let dest = 0;
+      for (const { start, end } of target.ranges) {
+        const size = end - start;
+        if (horizontal) context.drawImage(composed, 0, start, out.width, size, 0, dest, out.width, size);
+        else context.drawImage(composed, start, 0, size, out.height, dest, 0, size, out.height);
+        dest += size;
+      }
+    }
+    return out;
+  }
+
+  // Synchronous preparation keeps clipboard.write inside the initiating gesture.
+  // The system clipboard is best-effort and never triggers a second deletion.
+  async function copyCanvasToClipboard(cut = false) {
+    if (!imageData) return;
+    try {
+      const token = tokenOf();
+      const target = clipboardTarget(cut);
+      const source = extractSelectedRegionCanvas(target);
+      const dataUrl = encodedImage(source);
+      const { width, height } = source;
+      if (!isCurrent(token)) return;
+      if (cut) {
+        const removed = target.kind === "strips" ? doCut() : deleteSelectedElement();
+        if (!removed) return;
+        window.__v2LastCutRegion = { width, height };
+      }
+      const copy = { dataUrl, width, height };
+      inAppClipboard = copy;
+      window.__v2InAppClipboard = { width, height };
+      btnPasteLocal.hidden = false;
+      btnPasteLocal.disabled = false;
+      const copied = await writeCanvasToOSClipboard(source);
+      if (copy === inAppClipboard) {
+        const success = cut ? "cutCopiedOk" : (target.kind === "whole" ? "copiedOk" : "copiedRegionOk");
+        setStatus(t(copied ? success : "copiedInAppOnly"));
+      }
+    } catch (error) {
+      setStatus(error.message || t("extractionFailed"));
+    }
+  }
+  btnCopy.addEventListener("click", () => copyCanvasToClipboard());
+  btnPasteLocal.addEventListener("click", pasteFromInAppClipboard);
+
+  function pasteFromInAppClipboard() {
+    if (!inAppClipboard) return;
+    const token = tokenOf();
+    const point = lastPointerCanvasPoint && { ...lastPointerCanvasPoint };
+    loadImageSource(inAppClipboard.dataUrl).then((img) => {
+      runOnDocument(token, () => {
+        if (!imageData) loadImageToCanvas(img);
+        else appendImageToCanvas(img, point);
+        setStatus(t("pastedFromInApp"));
+      });
+    }).catch((error) => setStatus(error.message || t("imageFailed")));
   }
 
   // Safari-safe: construct ClipboardItem synchronously with a Blob Promise inside user gesture
@@ -256,35 +371,10 @@
     }
   }
 
-  function pasteFromInAppClipboard() {
-    if (!inAppClipboard || !inAppClipboard.dataUrl) return false;
-    const img = new Image();
-    img.onload = () => {
-      if (!imageData) loadImageToCanvas(img);
-      else appendImageToCanvas(img);
-      renderTabs();
-      setStatus(t("pastedFromInApp"));
-    };
-    img.src = inAppClipboard.dataUrl;
-    return true;
-  }
-
-  async function copyCanvasToClipboard() {
-    if (!imageData) return;
-    const isRegion = hasSelection() || (getSelectedElement() && getSelectedElement().kind === "image");
-    const targetCanvas = isRegion ? (extractSelectedRegionCanvas() || buildComposedCanvas()) : buildComposedCanvas();
-    saveToInAppClipboard(targetCanvas);
-    const copied = await writeCanvasToOSClipboard(targetCanvas);
-    if (copied) {
-      setStatus(isRegion ? t("copiedRegionOk") : t("copiedOk"));
-    } else {
-      setStatus(t("copiedInAppOnly"));
-    }
-  }
-  if (btnCopy) btnCopy.addEventListener("click", copyCanvasToClipboard);
-
   // Programmatic built-in Demo long screenshot (zero external assets)
   function loadBuiltInDemo() {
+    const token = tokenOf();
+    const lines = t("demoLines");
     const c = document.createElement("canvas");
     c.width = 760;
     c.height = 980;
@@ -297,7 +387,7 @@
     g.fillRect(0, 0, c.width, 76);
     g.fillStyle = "#ffffff";
     g.font = "bold 22px system-ui, sans-serif";
-    g.fillText("ImageSplice Pro v2 — Demo Long Screenshot", 28, 46);
+    g.fillText(t("demoTitle"), 28, 46);
 
     // Block 1: Useful top info
     g.fillStyle = "#eff6ff";
@@ -306,11 +396,11 @@
     g.strokeRect(28, 102, 704, 160);
     g.fillStyle = "#1e3a8a";
     g.font = "bold 18px system-ui, sans-serif";
-    g.fillText("Step 1: Keep this important top section", 48, 140);
+    g.fillText(lines[0], 48, 140);
     g.fillStyle = "#334155";
     g.font = "15px system-ui, sans-serif";
-    g.fillText("• Paste (Ctrl/Cmd+V), drag-drop an image, or try this sample.", 48, 178);
-    g.fillText("• Annotations below will automatically shift up after you cut the middle.", 48, 210);
+    g.fillText(lines[1], 48, 178);
+    g.fillText(lines[2], 48, 210);
 
     // Block 2: Redundant middle section to cut
     g.fillStyle = "#fef2f2";
@@ -321,7 +411,7 @@
     g.setLineDash([]);
     g.fillStyle = "#b91c1c";
     g.font = "bold 20px system-ui, sans-serif";
-    g.fillText("REDUNDANT MIDDLE SECTION — DRAG HERE & PRESS DELETE", 48, 340);
+    g.fillText(lines[3], 48, 340);
     g.fillStyle = "#7f1d1d";
     g.font = "14px ui-monospace, monospace";
     for (let i = 0; i < 9; i++) {
@@ -335,17 +425,18 @@
     g.strokeRect(28, 658, 704, 286);
     g.fillStyle = "#166534";
     g.font = "bold 18px system-ui, sans-serif";
-    g.fillText("Step 2: Final output & summary (kept and spliced smoothly)", 48, 700);
+    g.fillText(lines[4], 48, 700);
     g.fillStyle = "#334155";
     g.font = "15px system-ui, sans-serif";
-    g.fillText("• Try switching Seam Style (Solid / None / Jagged / Dashed) before deleting.", 48, 742);
-    g.fillText("• Press Ctrl/Cmd+C to copy the spliced result straight to your clipboard.", 48, 778);
-    g.fillText("• Open Drafts to save locally in IndexedDB or export .isplice.json.", 48, 814);
+    g.fillText(lines[5], 48, 742);
+    g.fillText(lines[6], 48, 778);
+    g.fillText(lines[7], 48, 814);
 
     const img = new Image();
-    img.onload = () => {
+    img.onload = () => openPreparedDocument(token, () => {
       loadImageToCanvas(img);
       annotations.push({
+        id: newDraftId(),
         type: "number",
         pos: { x: 690, y: 700 },
         val: 1,
@@ -353,9 +444,11 @@
         size: 26
       });
       numberCounter = 2;
+      numberAnnotationInput.value = numberCounter;
       render();
       setStatus(t("demoLoaded"));
-    };
+    });
+    img.onerror = () => setStatus(t("imageFailed"));
     img.src = c.toDataURL("image/png");
   }
 
@@ -363,102 +456,128 @@
   if (btnEmptyDemo) btnEmptyDemo.addEventListener("click", loadBuiltInDemo);
 
   // Import image or .isplice.json project
-  function loadImageFile(file) {
-    if (!file) return;
-    if (file.name.endsWith(".json") || file.type === "application/json") {
-      const reader = new FileReader();
-      reader.onload = () => {
-        try {
-          const payload = JSON.parse(String(reader.result || "{}"));
-          loadProjectPayload(payload);
-        } catch (err) {
-          setStatus(`JSON parse error: ${err.message}`);
-        }
-      };
-      reader.readAsText(file);
-      return;
-    }
-    if (!file.type.startsWith("image/")) return;
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      if (!imageData) loadImageToCanvas(img);
-      else appendImageToCanvas(img);
-      URL.revokeObjectURL(url);
-    };
-    img.src = url;
+  function loadImageSource(url) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error(t("imageFailed")));
+      img.src = url;
+    });
   }
 
-  function loadProjectPayload(payload) {
-    const check = validateProjectPayload(payload);
-    if (!check.valid) {
-      setStatus(check.error);
-      return;
+  // Reserve the destination by document identity before starting file I/O.
+  // A failed import never opens an empty tab or replaces the current content.
+  function openPreparedDocument(token, install, title = "") {
+    if (!isCurrent(token)) return false;
+    const origin = documentFor(token);
+    const foreground = origin.id === activeTabId;
+    const occupied = foreground ? !!imageData : origin.hasImage;
+    let dest = origin;
+    if (occupied) {
+      dest = emptyTab(++tabSeq, title);
+      tabs.push(dest);
+      if (foreground) switchToTab(dest.id);
     }
-    const img = new Image();
-    img.onload = () => {
-      loadImageToCanvas(img);
-      annotations = JSON.parse(JSON.stringify(payload.annotations || []));
-      numberCounter = payload.numberCounter || 1;
-      if (payload.seamStyle) {
-        applySeamStyle(payload.seamStyle, { persist: false });
-      }
-      if (Array.isArray(payload.overlays) && payload.overlays.length > 0) {
-        Promise.all(
-          payload.overlays.map(
-            (ov) =>
-              new Promise((resolve) => {
-                const oImg = new Image();
-                oImg.onload = () => {
-                  const snap = createPastedImageSnapshot(oImg);
-                  resolve({ ...snap, x: ov.x, y: ov.y, width: ov.width || snap.width, height: ov.height || snap.height });
-                };
-                oImg.onerror = () => resolve(null);
-                oImg.src = ov.dataUrl;
-              })
-          )
-        ).then((layers) => {
-          pastedImages = layers.filter(Boolean);
-          render();
-          setStatus(t("projectImported"));
-        });
+    try {
+      return runOnDocument(tokenOf(dest), () => {
+        install();
+        if (title) {
+          dest.title = title;
+          dest.customTitle = true;
+        }
+        renderTabs();
+        return true;
+      });
+    } catch (error) {
+      if (dest !== origin) closeTab(dest.id);
+      throw error;
+    }
+  }
+
+  async function loadImageFile(file) {
+    if (!file) return;
+    const token = tokenOf();
+    const point = lastPointerCanvasPoint && { ...lastPointerCanvasPoint };
+    try {
+      if (file.name.toLowerCase().endsWith(".json") || file.type === "application/json") {
+        await loadProjectPayload(JSON.parse(await file.text()), token);
+      } else if (file.type.startsWith("image/")) {
+        const url = URL.createObjectURL(file);
+        try {
+          const img = await loadImageSource(url);
+          runOnDocument(token, () => {
+            if (imageData) appendImageToCanvas(img, point);
+            else loadImageToCanvas(img);
+          });
+        } finally {
+          URL.revokeObjectURL(url);
+        }
       } else {
-        render();
-        setStatus(t("projectImported"));
+        setStatus(t("imageFailed"));
       }
-    };
-    img.src = payload.baseImageDataUrl;
+    } catch (error) {
+      setStatus(t("badProject") + " · " + error.message);
+    }
+  }
+
+  async function loadProjectPayload(payload, token, record = null) {
+    const check = validateProjectPayload(payload);
+    if (!check.valid) throw new Error(check.error);
+    const img = await loadImageSource(payload.baseImageDataUrl);
+    if (img.naturalWidth !== payload.canvas.width || img.naturalHeight !== payload.canvas.height) {
+      throw new Error(t("sizeMismatch"));
+    }
+
+    // Stage *all* layers before touching the live canvas. Keep intrinsic
+    // resolution separate from the displayed rectangle in old and new files.
+    const layers = [];
+    for (const [index, ov] of (payload.overlays || []).entries()) {
+      if (!isCurrent(token)) return;
+      try {
+        const source = await loadImageSource(ov.dataUrl);
+        const snap = createPastedImageSnapshot(source);
+        layers.push({
+          ...snap, id: ov.id || snap.id, x: ov.x, y: ov.y,
+          width: ov.width ?? snap.width, height: ov.height ?? snap.height
+        });
+      } catch (error) {
+        throw new Error(t("layer") + " " + (index + 1) + " · " + error.message);
+      }
+    }
+    const anns = structuredClone(payload.annotations || []);
+    for (const ann of anns) ann.id ??= newDraftId();
+    if (record && tabs.some((tab) => tab.draft?.id === record.id)) return;
+    openPreparedDocument(token, () => {
+      loadImageToCanvas(img);
+      annotations = anns;
+      pastedImages = layers;
+      numberCounter = payload.numberCounter ?? 1;
+      numberAnnotationInput.value = numberCounter;
+      applySeamStyle(payload.seamStyle ?? "none", { persist: false });
+      render();
+      if (record) bindDraft(getActiveTab(), record);
+      setStatus(t("projectImported"));
+    }, record?.title || payload.title || "");
   }
 
   function buildCurrentProjectPayload(title) {
     const baseCanvas = document.createElement("canvas");
-    baseCanvas.width = canvas.width;
-    baseCanvas.height = canvas.height;
+    baseCanvas.width = imageData.width;
+    baseCanvas.height = imageData.height;
     baseCanvas.getContext("2d").putImageData(imageData, 0, 0);
-    const overlays = pastedImages.map((layer) => {
-      const oc = document.createElement("canvas");
-      oc.width = layer.width;
-      oc.height = layer.height;
-      const src = getPastedImageSource(layer);
-      if (src) oc.getContext("2d").drawImage(src, 0, 0, layer.width, layer.height);
+    const overlays = pastedImages.map((layer, index) => {
+      const source = getPastedImageSource(layer);
+      if (!source) throw new Error(t("layer") + " " + (index + 1) + " · " + t("imageFailed"));
       return {
-        id: layer.id,
-        x: layer.x,
-        y: layer.y,
-        width: layer.width,
-        height: layer.height,
-        dataUrl: oc.toDataURL("image/png")
+        id: layer.id, x: layer.x, y: layer.y, width: layer.width, height: layer.height,
+        dataUrl: layer.src?.startsWith("data:image/") ? layer.src : encodedImage(source)
       };
     });
     return serializeProject({
-      title: title || `Splice ${new Date().toLocaleString()}`,
+      title: title || getActiveTab().title || "Splice " + new Date().toLocaleString(),
       seamStyle: window.__v2SeamStyle || "none",
-      baseImageDataUrl: baseCanvas.toDataURL("image/png"),
-      width: canvas.width,
-      height: canvas.height,
-      annotations,
-      overlays,
-      numberCounter
+      baseImageDataUrl: encodedImage(baseCanvas), width: baseCanvas.width, height: baseCanvas.height,
+      annotations, overlays, numberCounter
     });
   }
 
@@ -497,164 +616,244 @@
     if (next) renderDraftsList();
   }
 
+  function bindDraft(tab, record) {
+    tab.draft = { id: record.id, title: record.title, revision: draftRevision(record) };
+  }
+
+  function updateSaveWarning() {
+    const warning = getActiveTab().warning;
+    warningEl.hidden = !warning;
+    if (!warning) return;
+    warningEl.querySelector("span").textContent = t(warning.key) + (warning.detail ? " · " + warning.detail : "");
+    btnSaveAs.hidden = warning.key !== "conflict";
+  }
+
+  function showDraftError(error) {
+    setStatus(t(error.name === "DraftConflict" ? "conflict" : "draftActionFail"));
+  }
+
+  let listRequest = 0;
   async function renderDraftsList() {
-    if (!drawerList) return;
+    const request = ++listRequest;
     try {
       const items = await listDrafts();
+      if (request !== listRequest) return;
+      drawerList.replaceChildren();
       if (!items.length) {
-        drawerList.innerHTML = `<p style="color:#64748b;font-size:13px;padding:12px 4px;">${t("draftsEmpty")}</p>`;
+        drawerList.textContent = t("draftsEmpty");
         return;
       }
-      drawerList.innerHTML = "";
       for (const item of items) {
         const card = document.createElement("div");
         card.className = "v2-draft-item";
-        card.innerHTML = `
-          <img class="v2-draft-thumb" src="${item.thumbnailDataUrl || ""}" alt="" />
-          <div class="v2-draft-title"></div>
-          <div class="v2-draft-meta">${item.width || 0}×${item.height || 0} · ${new Date(item.updatedAt).toLocaleString()}</div>
-          <div class="v2-draft-btns">
-            <button data-act="load">${t("draftLoad")}</button>
-            <button data-act="rename">${t("draftRename")}</button>
-            <button data-act="delete">${t("draftDelete")}</button>
-          </div>
-        `;
-        card.querySelector(".v2-draft-title").textContent = item.title || "Untitled";
-        card.querySelector('[data-act="load"]').addEventListener("click", () => {
-          currentDraftId = item.id;
-          loadProjectPayload(item.payload);
+        card.innerHTML = '<img class="v2-draft-thumb" alt=""><div class="v2-draft-title"></div>' +
+          '<div class="v2-draft-meta"></div><div class="v2-draft-btns"></div>';
+        if (item.thumbnailDataUrl) card.querySelector("img").src = item.thumbnailDataUrl;
+        card.querySelector(".v2-draft-title").textContent = item.title || t("untitled");
+        card.querySelector(".v2-draft-meta").textContent =
+          (item.width || 0) + "×" + (item.height || 0) + " · " + new Date(item.updatedAt).toLocaleString();
+
+        function addAction(action, label, execute) {
+          const button = document.createElement("button");
+          button.dataset.act = action;
+          button.textContent = t(label);
+          button.addEventListener("click", async () => {
+            button.disabled = true;
+            try { await execute(); } catch (error) { showDraftError(error); }
+            finally { button.disabled = false; }
+          });
+          card.querySelector(".v2-draft-btns").append(button);
+        }
+
+        addAction("load", "draftLoad", async () => {
+          const open = tabs.find((tab) => tab.draft?.id === item.id);
           toggleDrawer(false);
-        });
-        card.querySelector('[data-act="rename"]').addEventListener("click", async () => {
-          const nextTitle = prompt(t("draftRename"), item.title || "");
-          if (nextTitle && nextTitle.trim()) {
-            item.title = nextTitle.trim();
-            item.payload.title = item.title;
-            await saveDraftRecord(item);
-            renderDraftsList();
+          if (open) return switchToTab(open.id);
+          try {
+            await loadProjectPayload(item.payload, tokenOf(), item);
+          } catch (error) {
+            setStatus(t("badProject") + " · " + error.message);
           }
         });
-        card.querySelector('[data-act="delete"]').addEventListener("click", async () => {
-          await deleteDraftRecord(item.id);
-          if (currentDraftId === item.id) currentDraftId = null;
-          renderDraftsList();
+        addAction("rename", "draftRename", async () => {
+          const title = prompt(t("draftRename"), item.title || "")?.trim();
+          if (!title || title === item.title) return;
+          const { record, previousRevision } = await renameDraftRecord(item.id, title);
+          for (const tab of tabs) {
+            if (tab.draft?.id !== item.id || tab.draft.revision !== previousRevision) continue;
+            if (tab.title === tab.draft.title) tab.title = title;
+            bindDraft(tab, record);
+          }
+          renderTabs();
+          await renderDraftsList();
         });
-        drawerList.appendChild(card);
+        addAction("delete", "draftDelete", async () => {
+          if (!confirm(t("removeDraft"))) return;
+          await deleteDraftRecord(item.id, draftRevision(item));
+          for (const tab of tabs) {
+            if (tab.draft?.id !== item.id) continue;
+            tab.draft = null;
+            tab.savedVersion = -1;
+            tab.warning = null;
+          }
+          updateSaveWarning();
+          renderTabs();
+          await renderDraftsList();
+        });
+        drawerList.append(card);
       }
-    } catch (err) {
-      drawerList.textContent = String(err);
+    } catch (error) {
+      if (request === listRequest) drawerList.textContent = t("draftActionFail") + " · " + error.message;
     }
   }
 
-  async function saveCurrentAsDraft() {
+  async function saveCurrentAsDraft(asNew = false) {
     if (!imageData) return;
-    const defaultTitle = `Splice ${new Date().toLocaleTimeString()}`;
-    const title = prompt(t("saveDraft"), defaultTitle) || defaultTitle;
-    const payload = buildCurrentProjectPayload(title);
-    const composed = buildComposedCanvas();
-    const thumbCanvas = document.createElement("canvas");
-    const scale = Math.min(1, 320 / composed.width);
-    thumbCanvas.width = Math.max(1, Math.round(composed.width * scale));
-    thumbCanvas.height = Math.max(1, Math.round(composed.height * scale));
-    thumbCanvas.getContext("2d").drawImage(composed, 0, 0, thumbCanvas.width, thumbCanvas.height);
-
-    const record = {
-      id: currentDraftId || `draft_${Date.now()}`,
-      title,
-      updatedAt: Date.now(),
-      width: canvas.width,
-      height: canvas.height,
-      thumbnailDataUrl: thumbCanvas.toDataURL("image/jpeg", 0.72),
-      payload
-    };
-    currentDraftId = record.id;
-    await saveDraftRecord(record);
-    setStatus(t("draftSaved"));
-    if (drawer && drawer.classList.contains("open")) renderDraftsList();
+    const tab = getActiveTab();
+    if (tab.saving) return setStatus(t("draftBusy"));
+    const token = tokenOf(tab);
+    const draft = asNew ? null : tab.draft;
+    const defaultTitle = draft?.title || tab.title || "Splice " + new Date().toLocaleTimeString();
+    const response = prompt(t("saveDraft"), defaultTitle);
+    if (response === null) return;
+    const title = response.trim() || defaultTitle;
+    try {
+      tab.saving = true;
+      const payload = buildCurrentProjectPayload(title);
+      const composed = buildComposedCanvas();
+      const thumbnail = document.createElement("canvas");
+      const scale = Math.min(1, 320 / composed.width, 640 / composed.height);
+      thumbnail.width = Math.max(1, Math.round(composed.width * scale));
+      thumbnail.height = Math.max(1, Math.round(composed.height * scale));
+      thumbnail.getContext("2d").drawImage(composed, 0, 0, thumbnail.width, thumbnail.height);
+      const record = await saveDraftRecord({
+        id: draft?.id || newDraftId(), title, width: composed.width, height: composed.height,
+        thumbnailDataUrl: encodedImage(thumbnail, "image/jpeg", 0.72), payload
+      }, draft?.revision ?? null, () => !!documentFor(token));
+      if (!documentFor(token)) return;
+      bindDraft(tab, record);
+      tab.savedVersion = token.version;
+      tab.warning = null;
+      setStatus(t(isCurrent(token) ? "draftSaved" : "draftSavedEarlier"));
+      if (drawer.classList.contains("open")) renderDraftsList();
+    } catch (error) {
+      if (!documentFor(token)) return;
+      const key = error.name === "DraftConflict" ? "conflict" : "saveFail";
+      tab.warning = { key, detail: key === "conflict" ? "" : error.message };
+      setStatus(t(key));
+    } finally {
+      if (documentFor(token)) {
+        tab.saving = false;
+        updateSaveWarning();
+        renderTabs();
+      }
+    }
   }
 
-  if (btnDrafts) btnDrafts.addEventListener("click", () => toggleDrawer());
-  if (btnDrawerClose) btnDrawerClose.addEventListener("click", () => toggleDrawer(false));
-  if (drawerBackdrop) drawerBackdrop.addEventListener("click", () => toggleDrawer(false));
-  if (btnSaveDraft) btnSaveDraft.addEventListener("click", saveCurrentAsDraft);
+  btnDrafts.addEventListener("click", () => toggleDrawer());
+  btnDrawerClose.addEventListener("click", () => toggleDrawer(false));
+  btnSaveDraft.addEventListener("click", () => saveCurrentAsDraft());
+  btnSaveAs.addEventListener("click", () => saveCurrentAsDraft(true));
+  document.getElementById("btnV2RecoveryExport").addEventListener("click", downloadProject);
+  document.getElementById("btnV2DismissWarning").addEventListener("click", () => {
+    getActiveTab().warning = null;
+    updateSaveWarning();
+  });
 
-  // Export Modal (PNG/JPEG/WebP + Size estimate + .isplice.json + Paginated PDF Print)
+  // All output formats use the same layer compositor. Encode only on demand.
   function updateExportEstimate() {
-    if (!imageData || !exportFormat || !exportQuality || !exportSizeEst) return;
-    const fmt = exportFormat.value;
-    const q = parseFloat(exportQuality.value);
-    if (exportQualityVal) exportQualityVal.textContent = `${Math.round(q * 100)}%`;
-    const outCanvas = buildComposedCanvas();
-    const dataUrl = outCanvas.toDataURL(fmt, q);
-    const bytes = Math.round(((dataUrl.length - dataUrl.indexOf(",") - 1) * 3) / 4);
-    exportSizeEst.textContent = bytes > 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(2)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
-  }
-
-  function openExportModal() {
-    if (!imageData || !exportModal) return;
-    exportModal.classList.add("open");
-    updateExportEstimate();
-  }
-  if (btnExportMore) btnExportMore.addEventListener("click", openExportModal);
-  if (btnExportClose) btnExportClose.addEventListener("click", () => exportModal.classList.remove("open"));
-  if (exportFormat) exportFormat.addEventListener("change", updateExportEstimate);
-  if (exportQuality) exportQuality.addEventListener("input", updateExportEstimate);
-
-  if (btnExportDownload) {
-    btnExportDownload.addEventListener("click", () => {
-      if (!imageData) return;
+    if (!imageData) return;
+    try {
       const fmt = exportFormat.value;
-      const ext = fmt === "image/jpeg" ? "jpg" : fmt === "image/webp" ? "webp" : "png";
       const q = parseFloat(exportQuality.value);
-      const link = document.createElement("a");
-      link.download = `image-splice-${Date.now()}.${ext}`;
-      link.href = buildComposedCanvas().toDataURL(fmt, q);
-      link.click();
-      exportModal.classList.remove("open");
-    });
+      exportQualityVal.textContent = Math.round(q * 100) + "%";
+      exportQuality.disabled = fmt === "image/png";
+      const dataUrl = encodedImage(buildComposedCanvas(), fmt, q);
+      const bytes = Math.round(((dataUrl.length - dataUrl.indexOf(",") - 1) * 3) / 4);
+      exportSizeEst.textContent = bytes > 1024 * 1024
+        ? (bytes / (1024 * 1024)).toFixed(2) + " MB" : Math.max(1, Math.round(bytes / 1024)) + " KB";
+    } catch (error) {
+      exportSizeEst.textContent = error.message || t("exportFailed");
+    }
   }
 
-  if (btnExportProject) {
-    btnExportProject.addEventListener("click", () => {
-      if (!imageData) return;
+  function downloadOutput(href, extension) {
+    const link = document.createElement("a");
+    link.download = "image-splice-" + Date.now() + "." + extension;
+    link.href = href;
+    link.click();
+    exportModal.classList.remove("open");
+  }
+
+  function showExportError(error) {
+    const message = t("exportFailed") + " · " + error.message;
+    exportSizeEst.textContent = message;
+    setStatus(message);
+  }
+
+  function downloadProject() {
+    if (!imageData) return;
+    try {
       const payload = buildCurrentProjectPayload();
       const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
       const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.download = `image-splice-${Date.now()}.isplice.json`;
-      link.href = url;
-      link.click();
+      downloadOutput(url, "isplice.json");
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-      exportModal.classList.remove("open");
-    });
+    } catch (error) {
+      showExportError(error);
+    }
   }
 
-  if (btnExportPdf) {
-    btnExportPdf.addEventListener("click", () => {
-      if (!imageData) return;
+  btnExportMore.addEventListener("click", () => {
+    if (!imageData) return;
+    exportModal.classList.add("open");
+    updateExportEstimate();
+  });
+  btnExportClose.addEventListener("click", () => exportModal.classList.remove("open"));
+  exportFormat.addEventListener("change", updateExportEstimate);
+  exportQuality.addEventListener("input", updateExportEstimate);
+  btnExportProject.addEventListener("click", downloadProject);
+  btnExportDownload.addEventListener("click", () => {
+    if (!imageData) return;
+    try {
+      const fmt = exportFormat.value;
+      const ext = fmt === "image/jpeg" ? "jpg" : fmt === "image/webp" ? "webp" : "png";
+      const href = encodedImage(buildComposedCanvas(), fmt, parseFloat(exportQuality.value));
+      downloadOutput(href, ext);
+    } catch (error) {
+      showExportError(error);
+    }
+  });
+
+  btnExportPdf.addEventListener("click", async () => {
+    if (!imageData) return;
+    let win;
+    try {
       const composed = buildComposedCanvas();
-      const pageRatio = 1.414; // A4 portrait height/width
-      const sliceH = Math.max(400, Math.round(composed.width * pageRatio));
+      const sliceH = Math.max(1, Math.floor(composed.width * 297 / 210));
+      win = window.open("", "_blank");
+      if (!win) throw new Error(t("printFailed"));
+      win.document.write('<!doctype html><title>ImageSplice</title><style>@page{size:A4;margin:0}body{margin:0}img{display:block;width:100%;height:auto;max-height:297mm;break-after:page}img:last-child{break-after:auto}</style><body>');
+      win.document.close();
       const pages = [];
       for (let y = 0; y < composed.height; y += sliceH) {
-        const h = Math.min(sliceH, composed.height - y);
-        const sc = document.createElement("canvas");
-        sc.width = composed.width;
-        sc.height = h;
-        sc.getContext("2d").drawImage(composed, 0, y, composed.width, h, 0, 0, composed.width, h);
-        pages.push(sc.toDataURL("image/png"));
+        const slice = document.createElement("canvas");
+        slice.width = composed.width;
+        slice.height = Math.min(sliceH, composed.height - y);
+        slice.getContext("2d").drawImage(composed, 0, -y);
+        const image = win.document.createElement("img");
+        image.src = encodedImage(slice);
+        win.document.body.append(image);
+        pages.push(image.decode());
       }
-      const win = window.open("", "_blank");
-      if (!win) return;
-      win.document.write(`<!DOCTYPE html><html><head><title>ImageSplice PDF Export</title><style>
-        body{margin:0;background:#fff} .pg{page-break-after:always;text-align:center;padding:8mm}
-        .pg:last-child{page-break-after:auto} img{max-width:100%;height:auto;display:block;margin:0 auto}
-      </style></head><body>${pages.map((src) => `<div class="pg"><img src="${src}"/></div>`).join("")}</body></html>`);
-      win.document.close();
-      setTimeout(() => win.print(), 300);
+      await Promise.all(pages);
+      if (!win.closed) win.print();
       exportModal.classList.remove("open");
-    });
-  }
+    } catch (error) {
+      if (win && !win.closed) win.close();
+      showExportError(error);
+    }
+  });
 
   // Help / Shortcuts modal
   if (btnHelp) btnHelp.addEventListener("click", () => helpModal && helpModal.classList.add("open"));
@@ -665,9 +864,9 @@
     if (!imageData) return;
     const p = getCanvasPoint(event);
     const hit = findAnnotationAt(p);
-    if (hit && hit.type === "text") {
+    if (!panMode && hit && hit.type === "text") {
       const nextVal = prompt(currentLang === "zh" ? "修改文字标注" : "Edit text annotation", hit.val || "");
-      if (nextVal !== null) {
+      if (nextVal !== null && nextVal !== hit.val) {
         pushUndoState();
         hit.val = nextVal;
         if (textAnnotationInput) textAnnotationInput.value = nextVal;
@@ -679,6 +878,7 @@
   // Space + drag panning on canvasBox
   // Fallback paste: if native paste event has no OS image item, paste from in-app clipboard
   window.addEventListener("paste", (event) => {
+    if (event.defaultPrevented || event.isComposing) return;
     const activeEl = document.activeElement;
     const tag = (activeEl && activeEl.tagName || "").toLowerCase();
     if (tag === "input" || tag === "textarea" || tag === "select" || (activeEl && activeEl.isContentEditable)) return;
@@ -695,7 +895,8 @@
     const activeEl = document.activeElement;
     const tag = (activeEl && activeEl.tagName || "").toLowerCase();
     const inInput = tag === "input" || tag === "textarea" || tag === "select" || (activeEl && activeEl.isContentEditable);
-    if (inInput) return;
+    if (inInput && e.key !== "Escape") return;
+    if ((helpModal.classList.contains("open") || exportModal.classList.contains("open")) && !["Escape", "?"].includes(e.key)) return;
 
     if (e.code === "Space" && imageData) {
       e.preventDefault();
@@ -711,15 +912,14 @@
       if (helpModal) helpModal.classList.remove("open");
       if (exportModal) exportModal.classList.remove("open");
       toggleDrawer(false);
+      setOverflow(false);
       setMaximizedMode(false);
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c" && imageData) {
       e.preventDefault();
       copyCanvasToClipboard();
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "x" && imageData) {
-      if (hasSelection() || getSelectedElement()) {
-        e.preventDefault();
-        cutSelectedRegionToClipboard();
-      }
+      e.preventDefault();
+      if (!e.repeat) copyCanvasToClipboard(true);
     } else if (!e.ctrlKey && !e.metaKey && e.key === "Backspace" && imageData) {
       if (deleteSelectedElement()) {
         e.preventDefault();
@@ -747,127 +947,256 @@
     }
   });
 
-  window.addEventListener("keyup", (e) => {
-    if (e.code === "Space") {
+  function setOverflow(open) {
+    overflow.hidden = !open;
+    btnMore.setAttribute("aria-expanded", String(open));
+  }
+
+  // Move existing controls so their listeners and form values survive resize.
+  const compact = matchMedia("(max-width: 1200px)");
+  const secondary = [
+    btnPasteLocal, btnSaveDraft, btnDrafts, btnDemo, btnExportMore,
+    seamControls, document.getElementById("btnV2Maximize"), btnLang, btnHelp,
+    document.querySelector(".v2-topbar .github-link")
+  ].map((element) => {
+    const marker = document.createComment(element.id || "GitHub");
+    element.before(marker);
+    return { element, marker };
+  });
+  function arrangeTopbar() {
+    setOverflow(false);
+    btnMore.hidden = !compact.matches;
+    for (const { element, marker } of secondary) {
+      if (compact.matches) overflow.append(element);
+      else marker.after(element);
+    }
+    invalidateCanvasRect();
+  }
+  compact.addEventListener("change", arrangeTopbar);
+  arrangeTopbar();
+  btnMore.addEventListener("click", () => setOverflow(overflow.hidden));
+  overflow.addEventListener("click", (event) => {
+    if (event.target.closest("button,a")) setOverflow(false);
+  });
+  document.addEventListener("pointerdown", (event) => {
+    if (!overflow.contains(event.target) && !btnMore.contains(event.target)) setOverflow(false);
+  });
+
+  function updatePan() {
+    btnPan.textContent = t(panMode ? "edit" : "pan");
+    btnPan.setAttribute("aria-pressed", String(panMode));
+    canvasBox.classList.toggle("v2-panning", panMode || isSpacePanning);
+  }
+
+  function endPan(event) {
+    if (!panStart || (event && event.pointerId !== panStart.id)) return;
+    const { id } = panStart;
+    panStart = null;
+    if (canvasBox.hasPointerCapture(id)) canvasBox.releasePointerCapture(id);
+  }
+
+  btnPan.addEventListener("click", () => {
+    cancelCanvasGesture();
+    endPan();
+    panMode = !panMode;
+    updatePan();
+  });
+  window.addEventListener("keyup", (event) => {
+    if (event.code === "Space") {
       isSpacePanning = false;
-      panStart = null;
-      canvasBox.classList.remove("v2-panning");
+      if (!panMode) endPan();
+      updatePan();
     }
   });
+  window.addEventListener("blur", () => {
+    panMode = false;
+    isSpacePanning = false;
+    endPan();
+    updatePan();
+  });
 
-  canvasBox.addEventListener("mousedown", (e) => {
-    if (!isSpacePanning) return;
-    e.stopPropagation();
-    panStart = { x: e.clientX, y: e.clientY, left: canvasBox.scrollLeft, top: canvasBox.scrollTop };
+  canvasBox.addEventListener("pointerdown", (event) => {
+    if ((!panMode && !isSpacePanning) || !imageData) return;
+    event.stopPropagation();
+    if (panStart || event.button !== 0) return;
+    event.preventDefault();
+    if (event.isTrusted) canvasBox.setPointerCapture(event.pointerId);
+    panStart = {
+      id: event.pointerId, x: event.clientX, y: event.clientY,
+      left: canvasBox.scrollLeft, top: canvasBox.scrollTop
+    };
   }, true);
-
-  window.addEventListener("mousemove", (e) => {
-    if (!panStart) return;
-    canvasBox.scrollLeft = panStart.left - (e.clientX - panStart.x);
-    canvasBox.scrollTop = panStart.top - (e.clientY - panStart.y);
+  canvasBox.addEventListener("pointermove", (event) => {
+    if (!panStart || panStart.id !== event.pointerId) return;
+    event.stopPropagation();
+    canvasBox.scrollLeft = panStart.left - (event.clientX - panStart.x);
+    canvasBox.scrollTop = panStart.top - (event.clientY - panStart.y);
   });
+  for (const name of ["pointerup", "pointercancel", "lostpointercapture"]) {
+    canvasBox.addEventListener(name, endPan);
+  }
 
-  window.addEventListener("mouseup", () => {
-    panStart = null;
-  });
-
-
-  // === Multi-Tab Image Buffering System (Zero-Copy Instant Switch + Full-Area Click) ===
+  // A tab may be reused after the last document closes. In-flight work must
+  // match the exact document and version, not just the visible tab's ID.
   const tabBarEl = document.getElementById("v2TabBar");
   let tabSeq = 1;
-  let isSwitchingTab = false;
-  const tabs = [
-    {
-      id: `tab_${tabSeq}`,
-      title: "",
-      customTitle: false,
-      indexNum: tabSeq,
-      draftId: null,
-      hasImage: false,
-      width: 0,
-      height: 0,
-      imageData: null,
-      originalData: null,
-      annotations: [],
-      pastedImages: [],
-      numberCounter: 1,
-      zoomScale: 1,
-      seamStyle: savedDefaultSeam,
-      undoStack: [],
-      redoStack: []
-    }
-  ];
+  let documentSeq = 0;
+  function newIdentity() {
+    return {
+      instance: ++documentSeq, identity: {}, version: 0, savedVersion: 0,
+      draft: null, saving: false, warning: null
+    };
+  }
+
+  function emptyTab(indexNum, title = "") {
+    return {
+      ...newIdentity(), id: "tab_" + indexNum, indexNum, title, customTitle: !!title,
+      hasImage: false, width: 0, height: 0, imageData: null, originalData: null,
+      bounds: { x: 0, y: 0, width: 0, height: 0 }, annotations: [], pastedImages: [],
+      numberCounter: 1, zoomScale: 1, seamStyle: savedDefaultSeam,
+      undoStack: [], redoStack: [], cuts: { X: [], Y: [] }, currentTool: "range"
+    };
+  }
+  const tabs = [emptyTab(tabSeq)];
   let activeTabId = tabs[0].id;
 
   function getActiveTab() {
-    return tabs.find((tb) => tb.id === activeTabId) || tabs[0];
+    return tabs.find((tb) => tb.id === activeTabId);
   }
 
+  function tokenOf(tab = getActiveTab()) {
+    const { id: tabId, identity, instance, version } = tab;
+    return { tabId, instance, identity, version };
+  }
+
+  function documentFor(token) {
+    return tabs.find((tab) => tab.id === token.tabId && tab.instance === token.instance);
+  }
+
+  function isCurrent(token) {
+    return documentFor(token)?.version === token.version;
+  }
+
+  function markChanged() {
+    const tab = getActiveTab();
+    tab.version += 1;
+    tabBarEl.querySelector('[data-tab-id="' + tab.id + '"]')?.classList.add("is-dirty");
+  }
+
+  function replaceDocument() {
+    const tab = getActiveTab();
+    Object.assign(tab, newIdentity());
+    currentTool = "range";
+    numberAnnotationInput.value = numberCounter;
+    lastPointerCanvasPoint = null;
+    canvasBox.scrollLeft = canvasBox.scrollTop = 0;
+    invalidateCanvasRect();
+    clearMetricsCache();
+    updateSaveWarning();
+    renderTabs();
+  }
+
+  // The editor still uses one visible canvas. Keep every tab's document state
+  // by reference and swap it only for the synchronous commit of a prepared edit.
   function saveActiveTabState() {
     const tab = getActiveTab();
-    if (!tab) return;
-    tab.draftId = currentDraftId;
-    tab.hasImage = Boolean(imageData);
-    tab.width = imageData ? canvas.width : 0;
-    tab.height = imageData ? canvas.height : 0;
-    // O(1) reference swap — zero pixel buffer cloning while tab is inactive
-    tab.imageData = imageData;
-    tab.originalData = originalData;
-    tab.annotations = annotations;
-    tab.pastedImages = pastedImages;
-    tab.numberCounter = numberCounter;
-    tab.zoomScale = zoomScale;
-    tab.seamStyle = window.__v2SeamStyle || "none";
-    tab.undoStack = undoStack.slice();
-    tab.redoStack = redoStack.slice();
+    Object.assign(tab, {
+      hasImage: !!imageData, width: imageData ? canvas.width : 0, height: imageData ? canvas.height : 0,
+      imageData, originalData, bounds: documentBounds, annotations, pastedImages,
+      numberCounter, zoomScale, seamStyle: window.__v2SeamStyle || "none",
+      undoStack: undoStack.slice(), redoStack: redoStack.slice(), currentTool,
+      cuts: { X: cuts.X, Y: cuts.Y }, selectedAnnotation, selectedPastedImage, lastPointerCanvasPoint,
+      scrollLeft: canvasBox.scrollLeft, scrollTop: canvasBox.scrollTop,
+      strokeColor: strokeColorInput.value, strokeWidth: strokeWidthInput.value,
+      text: textAnnotationInput.value, number: numberAnnotationInput.value
+    });
   }
 
   function restoreTabState(tab) {
-    if (!tab) return;
-    isSwitchingTab = true;
+    activeTabId = tab.id;
+    applySeamStyle(tab.seamStyle, { persist: false });
+    undoStack.splice(0, undoStack.length, ...tab.undoStack);
+    redoStack.splice(0, redoStack.length, ...tab.redoStack);
+    imageData = tab.imageData;
+    originalData = tab.originalData;
+    documentBounds = tab.bounds;
+    annotations = tab.annotations;
+    pastedImages = tab.pastedImages;
+    numberCounter = tab.numberCounter;
+    zoomScale = tab.zoomScale;
+    currentTool = tab.currentTool;
+    clearSelection();
+    cuts.X = tab.cuts.X;
+    cuts.Y = tab.cuts.Y;
+    selectedAnnotation = tab.selectedAnnotation || null;
+    selectedPastedImage = tab.selectedPastedImage || null;
+    // The visible editor owns these references until saveActiveTabState().
+    // Keeping a second snapshot here would pin evicted undo steps and layers.
+    tab.undoStack.length = tab.redoStack.length = 0;
+    tab.imageData = tab.originalData = null;
+    tab.selectedAnnotation = tab.selectedPastedImage = null;
+    tab.annotations = [];
+    tab.pastedImages = [];
+    lastPointerCanvasPoint = tab.lastPointerCanvasPoint || null;
+    lastHoverKey = null;
+    numberAnnotationInput.value = tab.number ?? numberCounter;
+    textAnnotationInput.value = tab.text ?? t("textDefault");
+    if (tab.strokeColor) strokeColorInput.value = tab.strokeColor;
+    if (tab.strokeWidth) strokeWidthInput.value = tab.strokeWidth;
+    syncStrokeControls();
+    invalidateBaseCache();
+    invalidateCanvasRect();
+    clearMetricsCache();
+    canvas.width = imageData?.width || 0;
+    canvas.height = imageData?.height || 0;
+    canvas.style.cursor = currentTool === "freehand" ? "crosshair" : "default";
+    render();
+    canvasBox.scrollLeft = tab.scrollLeft || 0;
+    canvasBox.scrollTop = tab.scrollTop || 0;
+    updateButtons();
+    syncV2Buttons();
+    updateSaveWarning();
+  }
+
+  function runOnDocument(token, commit) {
+    if (!isCurrent(token)) return;
+    if (activeTabId === token.tabId) return commit();
+    const foreground = getActiveTab();
+    saveActiveTabState();
+    // Background completion must not consume an in-progress foreground gesture.
+    const foregroundGesture = {
+      gesture, propertyEdit,
+      selecting, dragType, dragStartX, dragStartY, dragCurrentX, dragCurrentY, dragMode,
+      cutDirection, cutDirectionLocked, mosaicStart, mosaicCurrent, arrowStart, arrowCurrent,
+      lineStart, lineCurrent, rectStart, rectCurrent, circleStart, circleCurrent, freehandPoints,
+      draggingAnnotation, draggingPastedImage, hasMovedDuringDrag
+    };
     try {
-      clearSelectedElement();
-      clearSelection();
-      currentDraftId = tab.draftId || null;
-      applySeamStyle(tab.seamStyle || savedDefaultSeam, { persist: false });
-
-      undoStack.splice(0, undoStack.length, ...(tab.undoStack || []));
-      redoStack.splice(0, redoStack.length, ...(tab.redoStack || []));
-
-      if (tab.hasImage && tab.imageData) {
-        imageData = tab.imageData;
-        originalData = tab.originalData || tab.imageData;
-        annotations = tab.annotations || [];
-        pastedImages = tab.pastedImages || [];
-        numberCounter = tab.numberCounter || 1;
-        zoomScale = tab.zoomScale || 1;
-        canvas.width = imageData.width;
-        canvas.height = imageData.height;
-        canvas.hidden = false;
-        empty.hidden = true;
-        render();
-        updateButtons();
-        updateMetrics();
-      } else {
-        imageData = null;
-        originalData = null;
-        annotations = [];
-        pastedImages = [];
-        numberCounter = 1;
-        zoomScale = 1;
-        canvas.width = 0;
-        canvas.height = 0;
-        canvas.hidden = true;
-        empty.hidden = false;
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        if (metricsEl) metricsEl.innerHTML = "";
-        updateButtons();
-      }
-      syncV2Buttons();
+      gesture = null;
+      propertyEdit = null;
+      restoreTabState(documentFor(token));
+      draggingAnnotation = draggingPastedImage = null;
+      const result = commit();
+      saveActiveTabState();
+      return result;
     } finally {
-      isSwitchingTab = false;
+      restoreTabState(foreground);
+      ({
+        gesture, propertyEdit,
+        selecting, dragType, dragStartX, dragStartY, dragCurrentX, dragCurrentY, dragMode,
+        cutDirection, cutDirectionLocked, mosaicStart, mosaicCurrent, arrowStart, arrowCurrent,
+        lineStart, lineCurrent, rectStart, rectCurrent, circleStart, circleCurrent, freehandPoints,
+        draggingAnnotation, draggingPastedImage, hasMovedDuringDrag
+      } = foregroundGesture);
+      if (selecting || draggingAnnotation || draggingPastedImage) scheduleRender();
+      renderTabs();
     }
   }
+
+  window.__v2Documents = {
+    token: tokenOf, current: isCurrent, changed: markChanged, replace: replaceDocument,
+    run: runOnDocument, pan: () => panMode || isSpacePanning, isEnglish: () => currentLang === "en"
+  };
 
   function renderTabs() {
     if (!tabBarEl) return;
@@ -882,6 +1211,8 @@
     for (const tab of tabs) {
       const el = document.createElement("div");
       el.className = `v2-tab${tab.id === activeTabId ? " active" : ""}${tab.hasImage ? " has-image" : ""}`;
+      el.classList.toggle("is-dirty", tab.version !== tab.savedVersion);
+      el.tabIndex = 0;
       el.setAttribute("role", "tab");
       el.setAttribute("aria-selected", tab.id === activeTabId ? "true" : "false");
       el.dataset.tabId = tab.id;
@@ -908,7 +1239,8 @@
       closeBtn.className = "v2-tab-close";
       closeBtn.dataset.closeTabId = tab.id;
       closeBtn.textContent = "×";
-      closeBtn.title = currentLang === "zh" ? "关闭页签" : "Close tab";
+      closeBtn.title = t("closeTab");
+      closeBtn.setAttribute("aria-label", t("closeTab") + " " + titleSpan.textContent);
       el.appendChild(closeBtn);
 
       frag.appendChild(el);
@@ -925,7 +1257,15 @@
     tabBarEl.appendChild(frag);
   }
 
-  // Event delegation on tabBarEl: instant switch on mousedown across the entire tab surface
+  tabBarEl.addEventListener("keydown", (event) => {
+    const id = event.target.dataset.tabId;
+    if (id && (event.key === "Enter" || event.key === " ")) {
+      event.preventDefault();
+      event.stopPropagation();
+      switchToTab(id);
+      tabBarEl.querySelector(".v2-tab.active")?.focus();
+    }
+  });
   if (tabBarEl) {
     tabBarEl.addEventListener("mousedown", (ev) => {
       if (ev.button !== 0) return;
@@ -969,77 +1309,49 @@
     });
   }
 
+  function finishTabGesture() {
+    cancelCanvasGesture();
+    propertyEdit = null;
+    endPan();
+    panMode = false;
+    isSpacePanning = false;
+    updatePan();
+  }
+
   function switchToTab(targetId) {
     if (targetId === activeTabId) return;
-    const target = tabs.find((tb) => tb.id === targetId);
+    const target = tabs.find((tab) => tab.id === targetId);
     if (!target) return;
+    finishTabGesture();
     saveActiveTabState();
-    activeTabId = targetId;
     restoreTabState(target);
     renderTabs();
   }
 
   function createNewTab(customTitle) {
-    saveActiveTabState();
-    tabSeq += 1;
-    const newTab = {
-      id: `tab_${tabSeq}`,
-      title: customTitle || "",
-      customTitle: Boolean(customTitle),
-      indexNum: tabSeq,
-      draftId: null,
-      hasImage: false,
-      width: 0,
-      height: 0,
-      imageData: null,
-      originalData: null,
-      annotations: [],
-      pastedImages: [],
-      numberCounter: 1,
-      zoomScale: 1,
-      seamStyle: savedDefaultSeam,
-      undoStack: [],
-      redoStack: []
-    };
-    tabs.push(newTab);
-    activeTabId = newTab.id;
-    restoreTabState(newTab);
-    renderTabs();
-    return newTab;
+    const tab = emptyTab(++tabSeq, customTitle);
+    tabs.push(tab);
+    switchToTab(tab.id);
+    return tab;
   }
 
   function closeTab(targetId) {
     const idx = tabs.findIndex((tb) => tb.id === targetId);
     if (idx === -1) return;
-    if (tabs.length === 1) {
-      const only = tabs[0];
-      only.hasImage = false;
-      only.width = 0;
-      only.height = 0;
-      only.imageData = null;
-      only.originalData = null;
-      only.annotations = [];
-      only.pastedImages = [];
-      only.undoStack = [];
-      only.redoStack = [];
-      only.customTitle = false;
-      only.title = "";
-      restoreTabState(only);
-      renderTabs();
-      return;
-    }
+    const tab = tabs[idx];
+    if (tab.version !== tab.savedVersion && !confirm(t("discard"))) return;
     const wasActive = targetId === activeTabId;
-    tabs.splice(idx, 1);
-    if (wasActive) {
-      const nextTab = tabs[Math.max(0, idx - 1)];
-      activeTabId = nextTab.id;
-      restoreTabState(nextTab);
+    if (wasActive) finishTabGesture();
+    if (tabs.length === 1) {
+      tabs[0] = emptyTab(tab.indexNum);
+    } else {
+      tabs.splice(idx, 1);
     }
+    if (wasActive) restoreTabState(tabs[Math.max(0, idx - 1)]);
     renderTabs();
   }
 
   const tabSyncObserver = new MutationObserver(() => {
-    if (isSwitchingTab) return;
     const active = getActiveTab();
     if (!active) return;
     const curHas = Boolean(imageData);
@@ -1057,7 +1369,8 @@
     closeTab,
     renderTabs,
     getTabsSummary: () => tabs.map((tb) => ({
-      id: tb.id,
+      id: tb.id, instance: tb.instance, version: tb.version, dirty: tb.version !== tb.savedVersion,
+      draftId: tb.draft?.id || null,
       title: tb.customTitle ? tb.title : `${t("tabPrefix")} ${tb.indexNum}`,
       active: tb.id === activeTabId,
       hasImage: tb.id === activeTabId ? Boolean(imageData) : tb.hasImage,
@@ -1079,80 +1392,6 @@
 
   if (btnMaximize) btnMaximize.addEventListener("click", () => setMaximizedMode(true));
   if (btnExitMaximize) btnExitMaximize.addEventListener("click", () => setMaximizedMode(false));
-
-  // === Ctrl/Cmd + X: Copy selected region to clipboard then cut & splice ===
-  function extractSelectedRegionCanvas() {
-    const composed = buildComposedCanvas();
-    if (cuts.Y.length > 0) {
-      const ranges = mergeRanges(cuts.Y);
-      const totalH = ranges.reduce((sum, r) => sum + (r.end - r.start), 0);
-      if (totalH > 0) {
-        const out = document.createElement("canvas");
-        out.width = composed.width;
-        out.height = totalH;
-        const octx = out.getContext("2d");
-        let dstY = 0;
-        for (const r of ranges) {
-          const h = r.end - r.start;
-          if (h > 0) {
-            octx.drawImage(composed, 0, r.start, composed.width, h, 0, dstY, composed.width, h);
-            dstY += h;
-          }
-        }
-        return out;
-      }
-    }
-    if (cuts.X.length > 0) {
-      const ranges = mergeRanges(cuts.X);
-      const totalW = ranges.reduce((sum, r) => sum + (r.end - r.start), 0);
-      if (totalW > 0) {
-        const out = document.createElement("canvas");
-        out.width = totalW;
-        out.height = composed.height;
-        const octx = out.getContext("2d");
-        let dstX = 0;
-        for (const r of ranges) {
-          const w = r.end - r.start;
-          if (w > 0) {
-            octx.drawImage(composed, r.start, 0, w, composed.height, dstX, 0, w, composed.height);
-            dstX += w;
-          }
-        }
-        return out;
-      }
-    }
-    const sel = getSelectedElement();
-    if (sel && sel.kind === "image" && sel.item) {
-      const layer = sel.item;
-      const out = document.createElement("canvas");
-      out.width = Math.max(1, Math.round(layer.width));
-      out.height = Math.max(1, Math.round(layer.height));
-      const src = getPastedImageSource(layer);
-      if (src) out.getContext("2d").drawImage(src, 0, 0, out.width, out.height);
-      return out;
-    }
-    return null;
-  }
-
-  async function cutSelectedRegionToClipboard() {
-    if (!imageData) return;
-    const regionCanvas = extractSelectedRegionCanvas();
-    let copiedPromise = Promise.resolve(false);
-    if (regionCanvas) {
-      window.__v2LastCutRegion = { width: regionCanvas.width, height: regionCanvas.height };
-      saveToInAppClipboard(regionCanvas);
-      // Invoke OS clipboard write synchronously within user gesture before awaiting
-      copiedPromise = writeCanvasToOSClipboard(regionCanvas);
-    }
-    if (hasSelection()) {
-      doCut();
-    } else {
-      deleteSelectedElement();
-    }
-    const copied = await copiedPromise;
-    setStatus(copied ? t("cutCopiedOk") : t("copiedInAppOnly"));
-  }
-
 
   // === Photoshop-style 1-Column / 2-Column Left Tool Panel ===
   const toolRailEl = document.getElementById("v2ToolRail");
@@ -1266,44 +1505,28 @@
     initialHandoffImported = true;
 
     const safeTitle = typeof data.title === "string" ? data.title.trim().slice(0, 60) : "";
+    const token = tokenOf();
     const url = URL.createObjectURL(blob);
-    const img = new Image();
-    img.onload = () => {
-      URL.revokeObjectURL(url);
-      if (imageData) {
-        createNewTab(safeTitle || undefined);
-      } else {
-        const active = getActiveTab();
-        if (active && safeTitle) {
-          active.title = safeTitle;
-          active.customTitle = true;
-        }
-      }
-      loadImageToCanvas(img);
-      if (canvasBox && canvas.width > 0) {
+    loadImageSource(url).then((img) => {
+      const opened = openPreparedDocument(token, () => {
+        loadImageToCanvas(img);
         const availW = Math.max(240, canvasBox.clientWidth - 48);
         if (canvas.width > availW) {
-          zoomScale = Math.max(0.25, Math.min(1, Math.floor((availW / canvas.width) * 100) / 100));
+          zoomScale = Math.max(0.25, Math.floor((availW / canvas.width) * 100) / 100);
           render();
         }
-        canvasBox.scrollTop = 0;
-        canvasBox.scrollLeft = 0;
-      }
-      renderTabs();
-      syncV2Buttons();
-      cleanHandoffQueryParams();
-      setStatus(`${t("externalImported")} (${canvas.width}×${canvas.height})`);
-      sendHandoffAck(event.source, event.origin, handoffId, true, {
-        width: canvas.width,
-        height: canvas.height
-      });
-    };
-    img.onerror = () => {
-      URL.revokeObjectURL(url);
+        syncV2Buttons();
+        cleanHandoffQueryParams();
+        setStatus(`${t("externalImported")} (${canvas.width}×${canvas.height})`);
+        sendHandoffAck(event.source, event.origin, handoffId, true, {
+          width: canvas.width, height: canvas.height
+        });
+      }, safeTitle);
+      if (!opened) sendHandoffAck(event.source, event.origin, handoffId, false, { error: "Document changed" });
+    }).catch(() => {
       setStatus(t("externalImportFailed"));
       sendHandoffAck(event.source, event.origin, handoffId, false, { error: "Image decode failed" });
-    };
-    img.src = url;
+    }).finally(() => URL.revokeObjectURL(url));
   }
 
   window.addEventListener("message", handleExternalHandoffMessage);
@@ -1327,8 +1550,7 @@
     setTimeout(ping, 250);
   }
 
+  if (textAnnotationInput.value === "文字内容") textAnnotationInput.value = t("textDefault");
   applyI18n();
-  updateRailToggleTitle(Boolean(toolRailEl && toolRailEl.classList.contains("two-col")));
-  renderTabs();
   announceHandoffReadyIfNeeded();
 })();

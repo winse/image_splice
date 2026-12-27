@@ -1,5 +1,103 @@
-export const I18N = {
+const I18N = {
   zh: {
+    pasteLocal: "粘贴应用内副本",
+    pan: "平移",
+    edit: "返回编辑",
+    more: "更多",
+    remove: "删除",
+    discard: "此页有未保存的更改，确定放弃并关闭吗？",
+    removeDraft: "确定删除这个本地草稿吗？",
+    conflict: "本草稿已在其他窗口更改或删除，未覆盖旧稿。请另存为新草稿。",
+    saveFail: "未能保存到本地。请导出工程以保留当前编辑。",
+    draftActionFail: "无法访问本地草稿。请检查浏览器存储设置。",
+    draftSavedEarlier: "已保存先前的版本，后续编辑尚未保存。",
+    draftAs: "另存为新草稿",
+    exportNow: "导出工程",
+    draftBusy: "正在保存此页草稿。",
+    noCut: "只能剪切单个方向的条带或一张贴图。",
+    mixedCut: "请按一个方向分别复制或剪切。",
+    fullCut: "不能剪掉整张图片，请改用复制。",
+    extractionFailed: "无法生成完整副本。请检查图层和画布大小。",
+    badProject: "无法打开工程",
+    sizeMismatch: "工程尺寸与底图不符。",
+    layer: "贴图",
+    imageFailed: "图片解码失败。",
+    exportFailed: "导出失败，请检查图层或画布尺寸。",
+    printFailed: "无法打开打印预览。请允许此页面打开弹窗。",
+    close: "关闭",
+    closeTab: "关闭页签",
+    untitled: "未命名",
+    numberLabel: "数字",
+    textPrompt: "输入文字",
+    textDefault: "文字内容",
+    emptyHint: "按 Ctrl / Cmd + V 粘贴截图，再次粘贴可在鼠标处追加副图。",
+    canvasLabel: "编辑中的图片画布",
+    tabsLabel: "图片页签",
+    railLabel: "绘图与裁剪工具",
+    colorLabel: "笔画颜色",
+    widthLabel: "笔画粗细",
+    qualityOptions: [
+      "PNG（无损）",
+      "WebP（高压缩）",
+      "JPEG（通用）"
+    ],
+    shortcuts: [
+      [
+        "Ctrl / Cmd + V",
+        "粘贴主图，或在鼠标处追加副图"
+      ],
+      [
+        "Ctrl / Cmd + C",
+        "复制成图、选中条带或贴图"
+      ],
+      [
+        "Ctrl / Cmd + X",
+        "剪切单方向条带或选中的贴图"
+      ],
+      [
+        "F / Esc",
+        "进入或退出最大化"
+      ],
+      [
+        "Delete / Backspace",
+        "删除区间或选中的元素"
+      ],
+      [
+        "S / M / P / A / L / R / C / N / T",
+        "切换删除区间、马赛克、自由画、箭头、线、矩形、圆、数字、文字"
+      ],
+      [
+        "Alt + 拖拽",
+        "穿透贴图和标注选择区间"
+      ],
+      [
+        "Space + 拖拽",
+        "平移画布。触屏请使用“平移”按钮。"
+      ],
+      [
+        "Ctrl / Cmd + Z / Y",
+        "撤销或重做（最多 50 步）"
+      ],
+      [
+        "双击文字标注",
+        "修改文字内容"
+      ],
+      [
+        "?",
+        "打开或关闭快捷键面板"
+      ]
+    ],
+    demoLines: [
+      "第 1 步  保留上方内容",
+      "粘贴截图、拖入图片，或先试用本示例。",
+      "剪掉中间内容后，下方标注会自动上移。",
+      "多余内容  在这里纵向拖选，再点删除",
+      "第 2 步  保留下方结果",
+      "剪接前可尝试不同的分割线样式。",
+      "用 Ctrl / Cmd + C 或复制按钮复制成图。",
+      "可存为浏览器草稿，或导出 .isplice.json 工程。"
+    ],
+    demoTitle: "ImageSplice Pro v2  ·  示例长图",
     drafts: "草稿箱",
     importFile: "导入",
     demo: "示例图",
@@ -50,7 +148,7 @@ export const I18N = {
     helpTitle: "快捷键与使用指南",
     copiedOk: "已复制到剪贴板，可直接粘贴到聊天或文档。",
     copiedRegionOk: "已复制选中区域到剪贴板。",
-    copiedInAppOnly: "已复制到应用内剪贴板（可直接在其他页签 Ctrl/Cmd+V 粘贴）。",
+    copiedInAppOnly: "系统剪贴板不可用。请点击“粘贴应用内副本”。",
     pastedFromInApp: "已从应用内剪贴板粘贴图片。",
     copiedFail: "剪贴板写入受限，请改用“下载 PNG”。",
     draftSaved: "草稿已保存到本地浏览器。",
@@ -85,6 +183,104 @@ export const I18N = {
     externalImportFailed: "外部图片导入失败，请尝试 Ctrl+V 粘贴"
   },
   en: {
+    pasteLocal: "Paste local copy",
+    pan: "Pan",
+    edit: "Edit",
+    more: "More",
+    remove: "Delete",
+    discard: "Discard unsaved changes and close this tab?",
+    removeDraft: "Delete this local draft?",
+    conflict: "This draft changed or was removed elsewhere. Save your changes as a new draft.",
+    saveFail: "Draft not saved. Export the project to keep your edits.",
+    draftActionFail: "Cannot access local drafts. Check browser storage settings.",
+    draftSavedEarlier: "Earlier version saved. Newer edits are unsaved.",
+    draftAs: "Save as new draft",
+    exportNow: "Export project",
+    draftBusy: "A save is already in progress for this tab.",
+    noCut: "Select strips in one direction or a pasted image to cut.",
+    mixedCut: "Copy or cut one direction at a time.",
+    fullCut: "Cannot cut the whole image. Use Copy instead.",
+    extractionFailed: "Cannot make a complete copy. Check the layers and canvas size.",
+    badProject: "Could not open project",
+    sizeMismatch: "The base image does not match the project dimensions.",
+    layer: "Layer",
+    imageFailed: "Image decoding failed.",
+    exportFailed: "Export failed. Check the layers or canvas dimensions.",
+    printFailed: "Allow pop-ups to open print preview.",
+    close: "Close",
+    closeTab: "Close tab",
+    untitled: "Untitled",
+    numberLabel: "Number",
+    textPrompt: "Enter text",
+    textDefault: "Text",
+    emptyHint: "Press Ctrl / Cmd + V to paste. Paste again to add an image at the pointer.",
+    canvasLabel: "Image editing canvas",
+    tabsLabel: "Image tabs",
+    railLabel: "Drawing and cropping tools",
+    colorLabel: "Stroke color",
+    widthLabel: "Stroke width",
+    qualityOptions: [
+      "PNG (lossless)",
+      "WebP (compact)",
+      "JPEG (standard)"
+    ],
+    shortcuts: [
+      [
+        "Ctrl / Cmd + V",
+        "Paste the first image or add a layer at the pointer"
+      ],
+      [
+        "Ctrl / Cmd + C",
+        "Copy the image, selected strips or selected layer"
+      ],
+      [
+        "Ctrl / Cmd + X",
+        "Cut strips along one axis or a pasted image"
+      ],
+      [
+        "F / Esc",
+        "Enter or exit focus mode"
+      ],
+      [
+        "Delete / Backspace",
+        "Delete selected strips or an element"
+      ],
+      [
+        "S / M / P / A / L / R / C / N / T",
+        "Select, mosaic, pen, arrow, line, rectangle, circle, number, text"
+      ],
+      [
+        "Alt + drag",
+        "Select through layers and annotations"
+      ],
+      [
+        "Space + drag",
+        "Pan. On touchscreens, use the Pan button."
+      ],
+      [
+        "Ctrl / Cmd + Z / Y",
+        "Undo or redo up to 50 steps"
+      ],
+      [
+        "Double-click text",
+        "Edit a text annotation"
+      ],
+      [
+        "?",
+        "Toggle this guide"
+      ]
+    ],
+    demoLines: [
+      "Step 1: Keep this important top section",
+      "Paste a screenshot, drop an image or try this sample.",
+      "Annotations below move up when you cut out the middle.",
+      "DRAG VERTICALLY HERE, THEN SELECT DELETE",
+      "Step 2: Keep the result below",
+      "Try the seam styles before deleting.",
+      "Use Ctrl / Cmd + C or the Copy button to copy the result.",
+      "Save a local draft or export a .isplice.json project."
+    ],
+    demoTitle: "ImageSplice Pro v2  ·  Sample screenshot",
     drafts: "Drafts",
     importFile: "Import",
     demo: "Try Demo",
@@ -135,7 +331,7 @@ export const I18N = {
     helpTitle: "Shortcuts & Quick Guide",
     copiedOk: "Copied PNG to clipboard.",
     copiedRegionOk: "Copied selected region to clipboard.",
-    copiedInAppOnly: "Saved to in-app clipboard (paste into any tab with Ctrl/Cmd+V).",
+    copiedInAppOnly: "System clipboard unavailable. Use Paste local copy.",
     pastedFromInApp: "Pasted image from in-app clipboard.",
     copiedFail: "Clipboard write unavailable; please use PNG download.",
     draftSaved: "Draft saved to local IndexedDB.",

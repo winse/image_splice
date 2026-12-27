@@ -45,6 +45,7 @@
       <div class="v2-top-right">
         <button id="btnV2Copy" class="primary" title="复制 PNG 到剪贴板 (Ctrl/Cmd+C)" disabled>复制</button>
         <button id="btnSave" title="下载 PNG" disabled>下载 PNG</button>
+        <button id="btnV2PasteLocal" type="button" disabled hidden>粘贴应用内副本</button>
         <button id="btnV2ExportMore" title="JPG/WebP/PDF/.isplice.json" disabled>导出...</button>
         <div class="v2-divider-v"></div>
         <button id="btnV2Maximize" type="button" class="v2-ghost" title="最大化工作区 (F)">最大化 (F)</button>
@@ -53,12 +54,22 @@
         <a href="https://github.com/winse/image_splice" target="_blank" class="github-link" title="GitHub">
           <svg viewBox="0 0 16 16"><path d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"></path></svg>
         </a>
+        <button id="btnV2More" aria-controls="v2Overflow" aria-expanded="false" type="button" hidden>更多</button>
+        <div id="v2Overflow" class="v2-overflow" hidden></div>
       </div>
     </header>
+    <div id="v2SaveWarning" role="alert" hidden>
+      <span></span>
+      <button id="btnV2SaveAs" type="button">另存为新草稿</button>
+      <button id="btnV2RecoveryExport" type="button">导出工程</button>
+      <button id="btnV2DismissWarning" type="button">×</button>
+    </div>
 
     <!-- 2. Contextual Inspector Bar -->
     <div class="v2-subbar">
       <div class="v2-subbar-left">
+        <button type="button" id="btnV2Pan" aria-pressed="false" disabled>平移</button>
+        <button id="btnQuickDelete" class="danger" style="display: none;">删除 (Del)</button>
         <span id="v2PrivacyPill" class="v2-privacy-pill">● 100% Local · 图片不上传</span>
         <div id="strokeConfig" class="tool-group" style="display: none;">
           <div class="tool-config">
@@ -80,7 +91,6 @@
             <input id="numberAnnotationInput" type="number" value="1" style="width: 68px; border: 1px solid var(--line-strong); border-radius: 6px; padding: 3px 6px; font-size: 12.5px;" />
           </div>
         </div>
-        <button id="btnQuickDelete" class="danger" style="display: none;">删除 (Del)</button>
       </div>
       <div class="v2-subbar-right" style="color:#64748b;font-size:12px;">
         <span id="v2SubHint">纵向/横向拖拽选区按 Delete 剪接 · Alt 强选 · Space 拖拽平移 · ? 快捷键</span>
@@ -273,7 +283,7 @@
               <button id="btnEmptyDemo" type="button" class="v2-btn-primary">一键加载示例长图</button>
               <button id="btnEmptyUpload" type="button">选择本地图片 / .isplice.json</button>
             </div>
-            <div class="v2-empty-kbd">提示：直接按 <kbd>Ctrl</kbd> / <kbd>Cmd</kbd> + <kbd>V</kbd> 粘贴截图，再次粘贴可在鼠标处追加副图</div>
+            <div id="v2EmptyHint" class="v2-empty-kbd">提示：直接按 <kbd>Ctrl</kbd> / <kbd>Cmd</kbd> + <kbd>V</kbd> 粘贴截图，再次粘贴可在鼠标处追加副图</div>
           </div>
         </div>
         <button id="btnV2ExitMaximize" type="button" class="v2-exit-max-btn" title="退出最大化 (F / Esc)">退出最大化 (F / Esc)</button>
@@ -281,7 +291,7 @@
       </section>
     </div>
 
-    <div id="toastContainer" class="toast-container"></div>
+    <div id="toastContainer" class="toast-container" role="status" aria-live="polite"></div>
   </div>
 
   <!-- Modals -->
@@ -336,7 +346,7 @@
           <tr><td>S / M / P / A / L / R / C / N / T</td><td>切换删除区间 / 马赛克 / 自由画 / 箭头 / 线 / 矩形 / 圆 / 数字 / 文字</td></tr>
           <tr><td>Alt + 拖拽</td><td>强制框选删除区间（穿透贴图与标注）</td></tr>
           <tr><td>Space + 拖拽</td><td>平移画布（编辑超长截图时快速定位）</td></tr>
-          <tr><td>Ctrl / Cmd + Z / Y</td><td>撤销 / 重做（支持 30 步）</td></tr>
+          <tr><td>Ctrl / Cmd + Z / Y</td><td>撤销 / 重做（支持 50 步）</td></tr>
           <tr><td>双击文字标注</td><td>快速修改文字内容</td></tr>
           <tr><td>?</td><td>打开 / 关闭本快捷键速查面板</td></tr>
         </table>
