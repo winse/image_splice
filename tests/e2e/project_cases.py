@@ -1,12 +1,87 @@
 """Round-trip tests for v2 project files and local drafts."""
 
 from PIL import Image
+from selenium.webdriver.common.action_chains import ActionChains
 from selenium.webdriver.common.keys import Keys
 
 from browser import BrowserTest, decode, image_url
 
 
 class ProjectCases(BrowserTest):
+    def test_annotation_ids_and_property_history(self):
+        base = Image.new("RGBA", (280, 200), "teal")
+        self.upload_project({
+            "schemaVersion": 2, "canvas": {"width": 280, "height": 200},
+            "baseImageDataUrl": image_url(base), "numberCounter": 2,
+            "annotations": [
+                {"type": "number", "id": "ann_1", "val": 1, "size": 22,
+                 "color": "#ff0000", "pos": {"x": 50, "y": 40}},
+            ],
+        })
+        self.size(280, 200)
+        self.click("btnNumber")
+        self.drag((150, 90), (150, 90))
+        first, second = self.project()["annotations"]
+        self.assertEqual(first["id"], "ann_1")
+        self.assertNotEqual(second["id"], first["id"])
+        self.assertEqual(second["val"], 2)
+
+        # Select the first number before replacing all geometry objects.
+        self.click("btnSelect")
+        self.drag((50, 40), (50, 40))
+        self.click("btnRotateR")
+        self.size(200, 280)
+        self.assertTrue(self.el("btnQuickDelete").is_displayed())
+        field = self.el("numberAnnotationInput")
+        self.assertEqual(field.get_property("value"), "1")
+        field.send_keys(Keys.CONTROL, "a", Keys.NULL, "4", "2", Keys.TAB)
+        self.assertEqual([a["val"] for a in self.project()["annotations"]], [42, 2])
+        self.click("btnUndo")
+        self.wait.until(lambda d: self.el("btnRedo").is_enabled())
+        self.assertEqual(field.get_property("value"), "1")
+        self.assertEqual([a["val"] for a in self.project()["annotations"]], [1, 2])
+        self.click("btnRedo")
+        self.wait.until(lambda d: field.get_property("value") == "42")
+        self.keys(Keys.DELETE)
+        self.assertEqual([a["id"] for a in self.project()["annotations"]], [second["id"]])
+
+    def test_duplicate_layer_ids_and_selection_after_transform(self):
+        base = Image.new("RGBA", (280, 200), "teal")
+        layer = Image.new("RGBA", (40, 28), "purple")
+        self.upload_project({
+            "schemaVersion": 2, "canvas": {"width": 280, "height": 200},
+            "baseImageDataUrl": image_url(base), "annotations": [],
+            "overlays": [
+                {"x": 20 + 70*i, "y": 30, "dataUrl": image_url(layer), **identity}
+                for i, identity in enumerate(({}, {"id": "layer_4"}, {"id": "layer_4"}))
+            ],
+        })
+        self.size(280, 200)
+        ids = [o["id"] for o in self.project()["overlays"]]
+        self.assertEqual(ids[1], "layer_4")
+        self.assertEqual(len(set(ids)), 3)
+        self.drag((180, 44), (180, 44))
+        self.click("btnRotateR")
+        self.size(200, 280)
+        self.click("btnV2AddTab")
+        self.tab(1)
+        self.click("btnV2Copy")
+        self.assertEqual(self.clipboard(), layer.transpose(Image.Transpose.ROTATE_270))
+        for _ in range(2):
+            ActionChains(self.driver).key_down(Keys.CONTROL).send_keys("x").key_up(Keys.CONTROL).perform()
+            self.frame()
+        self.assertEqual(self.js("return clipboardProbe.attempts"), 2)
+        self.assertFalse(self.el("btnQuickDelete").is_displayed())
+        self.assertEqual([o["id"] for o in self.project()["overlays"]], ids[:2])
+        self.click("btnUndo")
+        self.wait.until(lambda d: self.el("btnRedo").is_enabled())
+        self.assertEqual([o["id"] for o in self.project()["overlays"]], ids)
+        self.assertTrue(self.el("btnQuickDelete").is_displayed())
+        self.click("btnRedo")
+        self.wait.until(lambda d: not self.el("btnRedo").is_enabled())
+        self.assertFalse(self.el("btnQuickDelete").is_displayed())
+        self.assertEqual([o["id"] for o in self.project()["overlays"]], ids[:2])
+
     def test_layers_survive_two_tabs_and_reopen(self):
         base = Image.new("RGBA", (400, 240), "white")
 

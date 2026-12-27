@@ -517,6 +517,25 @@
     }
   }
 
+  function assignProjectIds(anns, layers) {
+    // Preserve the first valid occurrence. Reserve every existing ID before
+    // filling gaps so an earlier anonymous object cannot take a later ID.
+    const reserved = new Set();
+    const pending = [];
+    for (const [items, prefix] of [[anns, "ann"], [layers, "layer"]]) {
+      for (const item of items) {
+        const id = item.id;
+        const valid = (typeof id === "string" && id.trim()) || Number.isSafeInteger(id);
+        if (valid && !reserved.has(id)) reserved.add(id);
+        else pending.push({ item, prefix });
+      }
+    }
+    for (const { item, prefix } of pending) {
+      item.id = nextElementId(prefix, reserved);
+      reserved.add(item.id);
+    }
+  }
+
   async function loadProjectPayload(payload, token, record = null) {
     const check = validateProjectPayload(payload, { editable: true });
     if (!check.valid) throw new Error(check.error);
@@ -534,7 +553,7 @@
         const source = await loadImageSource(ov.dataUrl);
         const snap = createPastedImageSnapshot(source);
         layers.push({
-          ...snap, id: ov.id || snap.id, x: ov.x, y: ov.y,
+          ...snap, id: ov.id, x: ov.x, y: ov.y,
           width: ov.width ?? snap.width, height: ov.height ?? snap.height
         });
       } catch (error) {
@@ -542,7 +561,7 @@
       }
     }
     const anns = structuredClone(payload.annotations || []);
-    for (const ann of anns) ann.id ??= newDraftId();
+    assignProjectIds(anns, layers);
     if (record && tabs.some((tab) => tab.draft?.id === record.id)) return;
     openPreparedDocument(token, () => {
       loadImageToCanvas(img, payload.documentBounds);
@@ -1230,7 +1249,7 @@
       imageData, originalData, bounds: documentBounds, annotations, pastedImages,
       numberCounter, zoomScale, seamStyle: window.__v2SeamStyle || "none",
       undoStack: undoStack.slice(), redoStack: redoStack.slice(), currentTool,
-      cuts: { X: cuts.X, Y: cuts.Y }, selectedAnnotation, selectedPastedImage, lastPointerCanvasPoint,
+      cuts: { X: cuts.X, Y: cuts.Y }, selected: selectedElementKey(), lastPointerCanvasPoint,
       scrollLeft: canvasBox.scrollLeft, scrollTop: canvasBox.scrollTop,
       strokeColor: strokeColorInput.value, strokeWidth: strokeWidthInput.value,
       text: textAnnotationInput.value, number: numberAnnotationInput.value
@@ -1253,13 +1272,12 @@
     clearSelection();
     cuts.X = tab.cuts.X;
     cuts.Y = tab.cuts.Y;
-    selectedAnnotation = tab.selectedAnnotation || null;
-    selectedPastedImage = tab.selectedPastedImage || null;
+    restoreSelectedElement(tab.selected);
     // The visible editor owns these references until saveActiveTabState().
     // Keeping a second snapshot here would pin evicted undo steps and layers.
     tab.undoStack.length = tab.redoStack.length = 0;
     tab.imageData = tab.originalData = null;
-    tab.selectedAnnotation = tab.selectedPastedImage = null;
+    tab.selected = null;
     tab.annotations = [];
     tab.pastedImages = [];
     lastPointerCanvasPoint = tab.lastPointerCanvasPoint || null;
