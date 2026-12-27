@@ -544,8 +544,10 @@ class Storage(BrowserTest):
         self.driver.switch_to.new_window("tab")
         self.navigate()
         self.click("btnV2Drafts")
-        self.wait.until(lambda d: self.js("return !!document.querySelector('[data-act=delete]')"))
-        self.css("[data-act=delete]").click()
+        delete = self.wait.until(lambda d: next((element for element in
+            d.find_elements("css selector", "[data-act=delete]")
+            if element.is_displayed() and element.is_enabled()), None))
+        delete.click()
         self.driver.switch_to.alert.accept()
         self.wait.until(lambda d: not self.drafts())
         self.driver.switch_to.window(first)
