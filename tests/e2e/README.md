@@ -5,6 +5,7 @@
 ```shell
 python -m pip install -r tests/e2e/requirements.txt
 npm run verify
+python tests/e2e/check_evidence.py
 npm run test:e2e
 ```
 
@@ -22,6 +23,20 @@ npm run test:e2e
 
 样本 `fixtures/legacy.isplice.json` 与 `fixtures/legacy.draft.json` 来自基线 `5f35b03` 的工程导出与 IndexedDB 保存流程，使用合成底图、两张重叠贴图、序号、文字和笔迹。其他样本由 Pillow 按已知像素值生成。测试失败时保存截图、异常、浏览器日志、画布尺寸、输入文件和已下载的输出。CI 只上传通过测试的同一份 Pages 文件，失败时上传诊断材料并跳过部署。
 
+## 检查错误记录与恢复
+
+`check_evidence.py` 单独启动浏览器，上传合成底图和贴图，下载成图，再触发一个已知的断言失败。它只接受预期的那一次失败，并检查异常、浏览器状态、控制台标记、截图中的贴图、两个输入和实际下载的像素。缺文件、出现其他异常或没有触发断言都会让命令失败。自检使用独立临时目录，正常测试的失败记录仍由 `E2E_ARTIFACTS` 指定。
+
+可用以下命令复验高风险分支。测试中的故障注入只影响该用例的浏览器配置。
+
+```shell
+python tests/e2e/verify_v2.py Storage.test_background_paste_failure_is_atomic ClipboardRecovery
+python tests/e2e/verify_v2.py ProjectCases Interaction
+python tests/e2e/verify_v2.py History.test_overlay_cache_miss_and_retry Editing.test_overlay_drag_repaints_only_intersecting_layers
+```
+
+`Storage` 覆盖后台分配失败、连续粘贴、写入中编辑、配额、窗口间删除和改名交错。`ProjectCases` 比对图源、边界、对象标识和旋转后的下载。`Interaction` 以浏览器触摸事件点按导入入口，拦截系统文件选择窗口后由 Selenium 传入合成文件，并验证失捕和切页恢复。
+
 ## 在 Linux 上验证原生剪贴板
 
 安装前述测试依赖、Chrome 或 Chromium、匹配的 ChromeDriver，以及系统包 `xvfb`、`xclip`。构建完成后，从仓库根目录运行以下命令。
@@ -30,6 +45,6 @@ npm run test:e2e
 python tests/e2e/x11_clipboard.py
 ```
 
-两项测试各自启动一个独立的 Xvfb 显示服务，启动失败直接报错。第一项通过浏览器写入原生剪贴板，在独立的 xclip 进程中读取 PNG，随后在空页签按 Ctrl+V，比对下载的每个像素。第二项通过 HTTP Permissions-Policy 禁止网页写入剪贴板，检查剪切蓝色选区后应用内粘贴为蓝图，系统粘贴仍是外部程序放入的红图，原页撤销后恢复全部像素。
+三项测试使用独立于用户桌面的 Xvfb 显示服务，启动失败直接报错。其中一项通过浏览器写入原生剪贴板，在独立的 xclip 进程中读取 PNG，随后在空页签按 Ctrl+V，比对下载的每个像素。另一项通过 HTTP Permissions-Policy 禁止网页写入剪贴板，检查剪切蓝色选区后应用内粘贴为蓝图，系统粘贴仍是外部程序放入的红图，原页撤销后恢复全部像素。第三项允许系统写入但故意返回尺寸相同、颜色错误的 PNG，核对写入遭拒、蓝色原图仍在，系统剪贴板与应用内原有的红图均可恢复。
 
 常规的 `npm run test:e2e` 保留隔离的剪贴板替身，适用于 Windows 和无图形界面的测试环境。
