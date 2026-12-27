@@ -206,7 +206,7 @@ globalThis.ImageSpliceCore = (() => {
 
   function serializeProject({
     title = "Untitled Splice", seamStyle = "solid", baseImageDataUrl,
-    width, height, annotations = [], overlays = [], numberCounter = 1
+    width, height, documentBounds, annotations = [], overlays = [], numberCounter = 1
   }) {
     if (!baseImageDataUrl) throw new Error("baseImageDataUrl is required to serialize a project");
     return {
@@ -216,6 +216,7 @@ globalThis.ImageSpliceCore = (() => {
       title,
       seamStyle,
       canvas: { width, height },
+      ...(documentBounds && { documentBounds: { width: documentBounds.width, height: documentBounds.height } }),
       numberCounter,
       baseImageDataUrl,
       overlays: overlays.map(o => ({
@@ -262,6 +263,11 @@ globalThis.ImageSpliceCore = (() => {
     }
     if (!positiveInt(payload.canvas?.width) || !positiveInt(payload.canvas?.height)) {
       return invalid("invalidCanvas", "Missing or invalid canvas dimensions");
+    }
+    const bounds = payload.documentBounds;
+    if (bounds !== undefined && (!positiveInt(bounds?.width) || !positiveInt(bounds?.height) ||
+        bounds.width > payload.canvas.width || bounds.height > payload.canvas.height)) {
+      return invalid("invalidBounds", "Invalid original image dimensions");
     }
     if (!imageUrl(payload.baseImageDataUrl)) return invalid("invalidBaseImage", "Missing or invalid baseImageDataUrl");
     if (!Array.isArray(payload.annotations)) return invalid("invalidAnnotations", "annotations must be an array");

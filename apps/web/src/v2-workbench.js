@@ -545,7 +545,7 @@
     for (const ann of anns) ann.id ??= newDraftId();
     if (record && tabs.some((tab) => tab.draft?.id === record.id)) return;
     openPreparedDocument(token, () => {
-      loadImageToCanvas(img);
+      loadImageToCanvas(img, payload.documentBounds);
       annotations = anns;
       pastedImages = layers;
       numberCounter = payload.numberCounter ?? 1;
@@ -574,7 +574,7 @@
       title: title || getActiveTab().title || "Splice " + new Date().toLocaleString(),
       seamStyle: window.__v2SeamStyle || "none",
       baseImageDataUrl: encodedImage(baseCanvas), width: baseCanvas.width, height: baseCanvas.height,
-      annotations, overlays, numberCounter
+      documentBounds, annotations, overlays, numberCounter
     });
   }
 

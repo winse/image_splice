@@ -2150,15 +2150,38 @@
       return Math.hypot(p.x - (a.x + t * (b.x - a.x)), p.y - (a.y + t * (b.y - a.y))) < threshold;
     }
 
-    function loadImageToCanvas(img) {
+    function originalProjectPixels(data, bounds) {
+      // Legacy v2 files own the entire bitmap. Only a newer file can identify
+      // temporary padding. Verify it was filled by fittedPixels before allowing
+      // a later drag, delete or reset to reclaim it.
+      if (!bounds || (bounds.width === data.width && bounds.height === data.height)) return data;
+      const { width, height } = bounds;
+      const pixels = new Uint32Array(data.data.buffer, data.data.byteOffset, data.width * data.height);
+      for (let y = 0; y < data.height; y++) {
+        const row = y * data.width;
+        for (let i = row + (y < height ? width : 0); i < row + data.width; i++) {
+          if (pixels[i] !== 0xffffffff) return data;
+        }
+      }
+      const original = new ImageData(width, height);
+      const target = new Uint32Array(original.data.buffer);
+      for (let y = 0; y < height; y++) {
+        const row = y * data.width;
+        target.set(pixels.subarray(row, row + width), y * width);
+      }
+      return original;
+    }
+
+    function loadImageToCanvas(img, savedBounds) {
       const data = readImage(img);
+      const original = originalProjectPixels(data, savedBounds);
       cancelCanvasGesture();
       window.__v2Documents?.replace();
       if (!window.__v2Documents) standalone.version++;
-      originalData = data;
+      originalData = original;
       zoomScale = 1;
       lastPointerCanvasPoint = null;
-      const bounds = { width: data.width, height: data.height };
+      const bounds = { width: original.width, height: original.height };
       applyImageState({ data, bounds, anns: [], layers: [], counter: 1 });
       clearHistory();
       setStatus(lang("图片已载入", "Image loaded") + " " + data.width + " × " + data.height);

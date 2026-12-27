@@ -35,6 +35,18 @@ test("editable projects reject unrenderable vector mosaics with their position",
   assert.match(check.error, /mosaic/i);
 });
 
+test("v2 records the original image extent independently of temporary padding", () => {
+  const documentBounds = { width: 350, height: 210 };
+  const saved = serializeProject({ ...v2.canvas, baseImageDataUrl: image, documentBounds });
+  assert.deepEqual(saved.documentBounds, documentBounds);
+  assert.equal(validateProjectPayload(saved).valid, true);
+  for (const bounds of [null, {}, { width: 0, height: 200 }, { width: 320, height: 241 },
+    { width: 401, height: 200 }, { width: 10, height: 12.3 }]) {
+    const result = validateProjectPayload({ ...v2, documentBounds: bounds });
+    assert.equal(result.errorCode, "invalidBounds");
+  }
+});
+
 test("bad dimensions, invalid geometry and a malformed second overlay reject the entire project", () => {
   const overlay = { x: 2, y: 5, width: 16, height: 16, dataUrl: image };
   for (const patch of [
