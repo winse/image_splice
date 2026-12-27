@@ -2171,8 +2171,12 @@
         document.activeElement?.isContentEditable;
     }
 
+    function editorModalOpen() {
+      return !!document.querySelector(".v2-modal-backdrop.open");
+    }
+
     async function handlePaste(event) {
-      if (typing(event)) return;
+      if (event.defaultPrevented || typing(event) || editorModalOpen()) return;
       const item = [...(event.clipboardData?.items || [])].find(it => it.type.startsWith("image/"));
       const file = item?.getAsFile();
       if (!file) return;
@@ -2259,10 +2263,14 @@
 
     function cancelCanvasGesture() {
       if (!gesture) return;
-      const { before, selection, ann, layer, tool } = gesture;
+      const { before, selection, ann, layer, tool, controls } = gesture;
       if (before) {
         annotations = before.anns;
         pastedImages = before.layers;
+      } else {
+        // A press can attach resize metadata before the first move.
+        const target = draggingPastedImage || draggingAnnotation;
+        if (target) for (const key of Object.keys(target)) if (key.startsWith("_")) delete target[key];
       }
       draggingPastedImage = draggingAnnotation = null;
       clearSelection();
@@ -2271,6 +2279,13 @@
       cuts.Y = selection.Y;
       selectedAnnotation = annotations[ann] || null;
       selectedPastedImage = pastedImages[layer] || null;
+      // Selecting a different annotation populates the inspector on press.
+      // Cancellation restores pending input too, including the next number.
+      numberAnnotationInput.value = controls.number;
+      textAnnotationInput.value = controls.text;
+      strokeColorInput.value = controls.color;
+      strokeWidthInput.value = controls.width;
+      syncStrokeControls();
       endCanvasGesture();
       scheduleRender();
     }
@@ -2283,12 +2298,17 @@
     window.addEventListener("blur", cancelCanvasGesture);
 
     canvas.addEventListener("pointerdown", (e) => {
-      if (e.button !== 0 || !e.isPrimary || gesture || !imageData || window.__v2Documents?.pan()) return;
+      if (e.button !== 0 || !e.isPrimary || gesture || !imageData || window.__v2Documents?.pan() || editorModalOpen()) return;
       // Toolbars can move the canvas without a window resize or a scroll event.
       invalidateCanvasRect();
       propertyEdit = null;
       gesture = {
         id: e.pointerId, tool: currentTool, selection: { ...cuts },
+        clientX: e.clientX, clientY: e.clientY,
+        controls: {
+          number: numberAnnotationInput.value, text: textAnnotationInput.value,
+          color: strokeColorInput.value, width: strokeWidthInput.value
+        },
         ann: annotations.indexOf(selectedAnnotation), layer: pastedImages.indexOf(selectedPastedImage)
       };
       if (e.isTrusted) canvas.setPointerCapture(e.pointerId);
@@ -2368,8 +2388,13 @@
     }
     let lastHoverCheckPoint = null;
 
-    window.addEventListener("pointermove", (e) => {
+    function trackCanvasPointer(e) {
       if (!imageData || !e.isPrimary || (gesture && gesture.id !== e.pointerId)) return;
+      if (gesture) {
+        if (gesture.clientX === e.clientX && gesture.clientY === e.clientY) return;
+        gesture.clientX = e.clientX;
+        gesture.clientY = e.clientY;
+      }
       isShiftPressed = e.shiftKey;
       updatePointerCanvasPoint(e.clientX, e.clientY);
       const p = getCanvasPoint(e);
@@ -2442,11 +2467,15 @@
       }
       scheduleRender();
       scheduleButtons();
-    });
+    }
+    window.addEventListener("pointermove", trackCanvasPointer);
 
     window.addEventListener("pointerup", (e) => {
       if (gesture?.id !== e.pointerId || e.button !== 0) return;
       try {
+        // Pen devices may report a different final coordinate on lift.
+        // Reuse the drag logic, skipping repeated points and plain taps.
+        trackCanvasPointer(e);
         finishCanvasGesture(e);
       } catch (error) {
         cancelCanvasGesture();
@@ -2804,7 +2833,7 @@
     window.addEventListener("resize", invalidateCanvasRect);
 
     window.addEventListener("keydown", (event) => {
-      if (typing(event) || document.querySelector(".v2-modal.open")) return;
+      if (typing(event) || editorModalOpen()) return;
       if (event.key === "Escape") cancelCanvasGesture();
       if (event.key === "Shift") {
         isShiftPressed = true;

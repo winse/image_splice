@@ -131,6 +131,49 @@ class Studio(BrowserTest):
 
 
 class Output(BrowserTest):
+    def test_print_cancel_and_stale_previews(self):
+        self.load(bands(240, 1050))
+        # Use a real popup, but replace print() before the first page decodes.
+        # No physical print dialog or printer is involved.
+        self.js("""
+            const open = window.open.bind(window);
+            window.probe = {calls: 0, rows: [], mode: 'cancel'};
+            window.open = (...args) => {
+              const child = probe.child = open(...args);
+              child.print = () => {
+                probe.calls++;
+                probe.rows = Array.from(child.document.images, img => img.naturalHeight);
+                child.dispatchEvent(new Event('afterprint'));
+              };
+              if (probe.mode === 'pause') {
+                const gate = new Promise(resolve => { probe.resume = resolve; });
+                child.HTMLImageElement.prototype.decode = () => gate;
+              }
+              return child;
+            };""")
+        self.click("btnV2ExportMore")
+        self.click("btnV2ExportPdf")
+        self.wait.until(lambda d: self.js("return probe.calls === 1 && probe.child.closed"))
+        self.assertEqual(self.js("return probe.rows"), [339, 339, 339, 33])
+        self.assertFalse(self.el("v2ExportModal").is_displayed())
+
+        self.js("probe.mode = 'pause'")
+        self.click("btnV2ExportMore")
+        self.click("btnV2ExportPdf")
+        self.wait.until(lambda d: self.js("return !!probe.resume"))
+        self.click("btnV2ExportClose")
+        self.wait.until(lambda d: self.js("return probe.child.closed"))
+        self.click("btnRotateR")
+        self.size(1050, 240)
+        self.click("btnV2ExportMore")
+        self.js("probe.resume()")
+        self.frame()
+        self.assertTrue(self.el("v2ExportModal").is_displayed())
+        self.assertEqual(self.js("return probe.calls"), 1)
+        self.assertEqual(len(self.driver.window_handles), 1)
+        self.keys(Keys.ESCAPE)
+        self.size(1050, 240)
+
     def test_corners_and_formats(self):
         original = corners()
         self.load(original)
@@ -662,7 +705,124 @@ class History(BrowserTest):
         self.assertFalse(self.el("btnRedo").is_enabled())
 
 
+class EditorInput(BrowserTest):
+    def test_dialog_and_field_isolate_editor_commands(self):
+        original = bands(200, 140)
+        self.load(original)
+        self.click("btnV2Copy")
+        self.assertEqual(self.clipboard(), original)
+        self.drag((40, 20), (40, 70))
+        self.click("btnV2ExportMore")
+        self.frame()
+        # No OS clipboard reads. Exercise a PNG paste, fallback paste, file
+        # drop and the keyboard paths while the export dialog is in front.
+        self.js("""
+            const bytes = Uint8Array.from(atob(arguments[0].split(',')[1]), c => c.charCodeAt(0));
+            const data = new DataTransfer();
+            data.items.add(new File([bytes], 'layer.png', {type:'image/png'}));
+            for (const clipboardData of [data, new DataTransfer()]) {
+              document.activeElement.dispatchEvent(new ClipboardEvent('paste', {
+                clipboardData, bubbles:true, cancelable:true
+              }));
+            }
+            document.querySelector('.canvas-box').dispatchEvent(new DragEvent('drop', {
+              dataTransfer:data, bubbles:true, cancelable:true
+            }));
+            for (const key of ['x', 'z', 'v', 'Delete']) {
+              window.dispatchEvent(new KeyboardEvent('keydown', {
+                key, ctrlKey:key.length === 1, cancelable:true
+              }));
+            }
+        """, image_url(Image.new("RGBA", (19, 24), PURPLE)))
+        self.frame()
+        self.assertTrue(self.el("v2ExportModal").is_displayed())
+        self.assertEqual(self.js("return clipboardProbe.attempts"), 1)
+        self.js("arguments[0].focus()", self.el("v2ExportFormat"))
+        self.keys(Keys.ESCAPE)
+        self.assertFalse(self.el("v2ExportModal").is_displayed())
+        self.assertTrue(self.el("btnQuickDelete").is_displayed())
+        self.assertFalse(self.el("btnUndo").is_enabled())
+        self.assertEqual(self.png(), original)
+        self.click("btnQuickDelete")
+        self.size(200, 90)
+        self.click("btnV2Help")
+        self.js("window.dispatchEvent(new KeyboardEvent('keydown', {key:'z',ctrlKey:true}))")
+        self.keys(Keys.ESCAPE)
+        self.assertFalse(self.el("v2HelpModal").is_displayed())
+        self.size(200, 90)
+        self.click("btnText")
+        self.js("""
+            const field = arguments[0];
+            field.focus();
+            field.dispatchEvent(new ClipboardEvent('paste', {bubbles:true, cancelable:true}));
+            field.dispatchEvent(new KeyboardEvent('keydown', {key:'z', ctrlKey:true, bubbles:true}));
+        """, self.el("textAnnotationInput"))
+        self.frame()
+        self.assertFalse(self.el("btnRedo").is_enabled())
+        self.assertEqual(self.project()["overlays"], [])
+
+    def test_pen_uses_release_coordinates(self):
+        original = bands(260, 360)
+        self.load(original)
+        x, y = self.js("""const r = arguments[0].getBoundingClientRect();
+                          return [r.left, r.top]""", self.el("mainCanvas"))
+
+        def pen(kind, dx, dy):
+            self.cdp("Input.dispatchMouseEvent", type=kind, pointerType="pen",
+                     button="left", buttons=0 if kind == "mouseReleased" else 1,
+                     x=x + dx, y=y + dy, clickCount=1)
+
+        pen("mousePressed", 60, 50)
+        pen("mouseMoved", 60, 90)
+        pen("mouseReleased", 60, 125)
+        self.frame()
+        self.click("btnV2Copy")
+        self.assertEqual(self.clipboard(), original.crop((0, 50, 260, 125)))
+        self.click("btnArrow")
+        pen("mousePressed", 25, 100)
+        pen("mouseMoved", 55, 120)
+        pen("mouseReleased", 90, 130)
+        self.click("btnFreehand")
+        pen("mousePressed", 60, 200)
+        pen("mouseMoved", 100, 240)
+        self.keys(Keys.ESCAPE)
+        pen("mouseReleased", 130, 280)
+        pen("mousePressed", 150, 290)
+        pen("mouseReleased", 150, 290)
+        arrow, dot = self.project()["annotations"]
+        self.assertEqual(arrow["to"], {"x": 90, "y": 130})
+        self.assertEqual(dot["points"], [{"x": 150, "y": 290}])
+
+
 class Touch(BrowserTest):
+    def test_dismiss_menu_and_cancel_number_drag(self):
+        self.cdp("Emulation.setTouchEmulationEnabled", enabled=True, maxTouchPoints=1)
+        self.cdp("Emulation.setDeviceMetricsOverride", width=390, height=844,
+                 deviceScaleFactor=1, mobile=True)
+        self.load(Image.new("RGBA", (260, 540), BLUE))
+        left, top = self.js("""const r = arguments[0].getBoundingClientRect();
+                               return [r.left, r.top]""", self.el("mainCanvas"))
+        self.tap("btnFreehand")
+        self.tap("btnV2More")
+        self.touch((left + 30, top + 360))
+        self.assertFalse(self.el("v2Overflow").is_displayed())
+        self.assertFalse(self.el("btnUndo").is_enabled())
+        self.tap("btnV2More")
+        self.tap("btnNumber")
+        self.assertEqual(self.el("btnNumber").get_attribute("aria-pressed"), "true")
+        self.touch((left + 60, top + 60))
+        self.touch((left + 60, top + 160))
+        self.assertEqual(self.el("numberAnnotationInput").get_property("value"), "3")
+        self.touch((left + 60, top + 60), (left + 110, top + 110), cancel=True)
+        self.assertEqual(self.el("numberAnnotationInput").get_property("value"), "3")
+        self.touch((left + 60, top + 260))
+        self.tap("btnV2More")
+        self.tap("btnV2ExportMore")
+        file = self.download("btnV2ExportProject", ".isplice.json")
+        doc = json.loads(file.read_text(encoding="utf-8"))
+        self.assertEqual([a["val"] for a in doc["annotations"]], [1, 2, 3])
+        self.assertEqual(doc["numberCounter"], 4)
+
     def test_pen_exits_pan_mode(self):
         self.cdp("Emulation.setTouchEmulationEnabled", enabled=True, maxTouchPoints=1)
         self.cdp("Emulation.setDeviceMetricsOverride", width=390, height=844,

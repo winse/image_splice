@@ -599,6 +599,15 @@
   }
 
   // Drag & Drop support on canvas-box
+  // A file dropped on a modal must neither replace the page nor reach the editor.
+  for (const type of ["dragover", "drop"]) {
+    document.addEventListener(type, (event) => {
+      if (!editorModalOpen()) return;
+      event.preventDefault();
+      event.stopPropagation();
+      canvasBox.classList.remove("v2-drag-over");
+    }, true);
+  }
   if (canvasBox) {
     canvasBox.addEventListener("dragover", (e) => {
       e.preventDefault();
@@ -768,6 +777,16 @@
   });
 
   // All output formats use the same layer compositor. Encode only on demand.
+  function encodeOutput(format, quality) {
+    const composed = buildComposedCanvas();
+    try {
+      return encodedImage(composed, format, quality);
+    } finally {
+      // Sliders may request many previews of a very large document.
+      composed.width = 0;
+    }
+  }
+
   function updateExportEstimate() {
     if (!imageData) return;
     try {
@@ -775,8 +794,9 @@
       const q = parseFloat(exportQuality.value);
       exportQualityVal.textContent = Math.round(q * 100) + "%";
       exportQuality.disabled = fmt === "image/png";
-      const dataUrl = encodedImage(buildComposedCanvas(), fmt, q);
-      const bytes = Math.round(((dataUrl.length - dataUrl.indexOf(",") - 1) * 3) / 4);
+      const dataUrl = encodeOutput(fmt, q);
+      const padding = dataUrl.endsWith("==") ? 2 : dataUrl.endsWith("=") ? 1 : 0;
+      const bytes = (dataUrl.length - dataUrl.indexOf(",") - 1) * 3 / 4 - padding;
       exportSizeEst.textContent = bytes > 1024 * 1024
         ? (bytes / (1024 * 1024)).toFixed(2) + " MB" : Math.max(1, Math.round(bytes / 1024)) + " KB";
     } catch (error) {
@@ -789,7 +809,7 @@
     link.download = "image-splice-" + Date.now() + "." + extension;
     link.href = href;
     link.click();
-    exportModal.classList.remove("open");
+    closeExportModal();
   }
 
   function showExportError(error) {
@@ -811,12 +831,33 @@
     }
   }
 
+  let pendingPrint = null;
+  let activePrint = null;
+
+  function cancelPendingPrint() {
+    const job = pendingPrint;
+    pendingPrint = null;
+    if (job?.win && !job.printing && !job.win.closed) job.win.close();
+  }
+
+  function closeExportModal() {
+    cancelPendingPrint();
+    exportModal.classList.remove("open");
+  }
+
   btnExportMore.addEventListener("click", () => {
     if (!imageData) return;
+    cancelPendingPrint();
     exportModal.classList.add("open");
+    cancelCanvasGesture();
     updateExportEstimate();
   });
-  btnExportClose.addEventListener("click", () => exportModal.classList.remove("open"));
+  btnExportClose.addEventListener("click", closeExportModal);
+  window.addEventListener("pagehide", () => {
+    cancelPendingPrint();
+    if (activePrint?.win && !activePrint.win.closed) activePrint.win.close();
+    activePrint = null;
+  });
   exportFormat.addEventListener("change", updateExportEstimate);
   exportQuality.addEventListener("input", updateExportEstimate);
   btnExportProject.addEventListener("click", downloadProject);
@@ -825,44 +866,119 @@
     try {
       const fmt = exportFormat.value;
       const ext = fmt === "image/jpeg" ? "jpg" : fmt === "image/webp" ? "webp" : "png";
-      const href = encodedImage(buildComposedCanvas(), fmt, parseFloat(exportQuality.value));
+      const href = encodeOutput(fmt, parseFloat(exportQuality.value));
       downloadOutput(href, ext);
     } catch (error) {
       showExportError(error);
     }
   });
 
+  function printWhenReady(win, job) {
+    // print() can return before the dialog closes. Wait for afterprint (also
+    // sent on cancel) and let the browser leave print mode before teardown.
+    const media = win.matchMedia("print");
+    win.addEventListener("afterprint", () => {
+      // Some engines emit afterprint while still handing the final page to
+      // their PDF renderer. Defer closing until the print media has gone away.
+      function finish() {
+        if (win.closed || media.matches) return;
+        media.removeEventListener?.("change", finish);
+        win.close();
+        if (activePrint === job) {
+          activePrint = null;
+          window.focus();
+        }
+      }
+      window.setTimeout(() => {
+        if (media.matches) media.addEventListener?.("change", finish);
+        else finish();
+      }, 500);
+    }, { once: true });
+    job.printing = true;
+    activePrint = job;
+    win.focus();
+    try {
+      win.print();
+    } catch (error) {
+      job.printing = false;
+      activePrint = null;
+      throw error;
+    }
+  }
+
   btnExportPdf.addEventListener("click", async () => {
     if (!imageData) return;
-    let win;
+    cancelPendingPrint();
+    const token = tokenOf();
+    const job = { win: null };
+    pendingPrint = job;
     try {
       const composed = buildComposedCanvas();
       const sliceH = Math.max(1, Math.floor(composed.width * 297 / 210));
-      win = window.open("", "_blank");
+      const win = job.win = window.open("", "_blank");
       if (!win) throw new Error(t("printFailed"));
-      win.document.write('<!doctype html><title>ImageSplice</title><style>@page{size:A4;margin:0}body{margin:0}img{display:block;width:100%;height:auto;max-height:297mm;break-after:page}img:last-child{break-after:auto}</style><body>');
+      // One CSS pixel per side absorbs page-unit rounding in the PDF renderer.
+      // Slice the source at full resolution so no source rows are skipped.
+      win.document.write(`<!doctype html><title>ImageSplice</title><style>
+        @page { size: A4; margin: 0 }
+        body { margin: 0 }
+        img { display: block; width: calc(100% - 2px); margin: 0 auto; height: auto;
+              max-height: 297mm; break-inside: avoid; break-after: page }
+        img:last-child { break-after: auto }
+      </style><body>`);
       win.document.close();
       const pages = [];
       for (let y = 0; y < composed.height; y += sliceH) {
-        const slice = document.createElement("canvas");
-        slice.width = composed.width;
-        slice.height = Math.min(sliceH, composed.height - y);
+        const slice = newSurface(composed.width, Math.min(sliceH, composed.height - y));
         slice.getContext("2d").drawImage(composed, 0, -y);
         const image = win.document.createElement("img");
         image.src = encodedImage(slice);
+        slice.width = 0;
         win.document.body.append(image);
-        pages.push(image.decode());
+        pages.push(image);
       }
-      await Promise.all(pages);
-      if (!win.closed) win.print();
-      exportModal.classList.remove("open");
+      composed.width = 0;
+      await Promise.all(pages.map(image => image.decode()));
+      if (pendingPrint !== job) return;
+      if (win.closed || !isCurrent(token) || token.tabId !== activeTabId) {
+        cancelPendingPrint();
+        return;
+      }
+      printWhenReady(win, job);
+      if (pendingPrint === job) {
+        pendingPrint = null;
+        exportModal.classList.remove("open");
+      }
     } catch (error) {
-      if (win && !win.closed) win.close();
-      showExportError(error);
+      if (pendingPrint !== job) return;
+      const closed = job.win?.closed;
+      cancelPendingPrint();
+      if (!closed && isCurrent(token) && token.tabId === activeTabId) showExportError(error);
     }
   });
 
   // Help / Shortcuts modal
+  // Keep keyboard focus in the open dialog. A hidden canvas button must not
+  // be reachable via Tab and Enter while the user is configuring an export.
+  let returnFocus = null;
+  const modalObserver = new MutationObserver(() => {
+    const dialog = document.querySelector(".v2-modal-backdrop.open");
+    if (dialog && !appRootEl.inert) {
+      returnFocus = document.activeElement;
+      cancelCanvasGesture();
+      endPan();
+      appRootEl.inert = true;
+      dialog.querySelector("button")?.focus({ preventScroll: true });
+    } else if (!dialog && appRootEl.inert) {
+      appRootEl.inert = false;
+      const previous = returnFocus?.getClientRects().length ? returnFocus : btnMore;
+      previous?.focus({ preventScroll: true });
+      returnFocus = null;
+    }
+  });
+  for (const dialog of [helpModal, exportModal]) {
+    modalObserver.observe(dialog, { attributes: true, attributeFilter: ["class"] });
+  }
   if (btnHelp) btnHelp.addEventListener("click", () => helpModal && helpModal.classList.add("open"));
   if (btnHelpClose) btnHelpClose.addEventListener("click", () => helpModal && helpModal.classList.remove("open"));
 
@@ -882,13 +998,9 @@
     }
   });
 
-  // Space + drag panning on canvasBox
   // Fallback paste: if native paste event has no OS image item, paste from in-app clipboard
   window.addEventListener("paste", (event) => {
-    if (event.defaultPrevented || event.isComposing) return;
-    const activeEl = document.activeElement;
-    const tag = (activeEl && activeEl.tagName || "").toLowerCase();
-    if (tag === "input" || tag === "textarea" || tag === "select" || (activeEl && activeEl.isContentEditable)) return;
+    if (event.defaultPrevented || typing(event) || editorModalOpen()) return;
     const items = event.clipboardData && event.clipboardData.items ? Array.from(event.clipboardData.items) : [];
     const hasOsImage = items.some((it) => it.type && it.type.startsWith("image/"));
     if (!hasOsImage && inAppClipboard) {
@@ -899,11 +1011,18 @@
 
   window.addEventListener("keydown", (e) => {
     if (e.isComposing || e.keyCode === 229) return;
-    const activeEl = document.activeElement;
-    const tag = (activeEl && activeEl.tagName || "").toLowerCase();
-    const inInput = tag === "input" || tag === "textarea" || tag === "select" || (activeEl && activeEl.isContentEditable);
-    if (inInput && e.key !== "Escape") return;
-    if ((helpModal.classList.contains("open") || exportModal.classList.contains("open")) && !["Escape", "?"].includes(e.key)) return;
+    if (editorModalOpen()) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        if (exportModal.classList.contains("open")) closeExportModal();
+        else helpModal.classList.remove("open");
+      } else if (e.key === "?" && helpModal.classList.contains("open") && !typing(e)) {
+        e.preventDefault();
+        helpModal.classList.remove("open");
+      }
+      return;
+    }
+    if (typing(e) && e.key !== "Escape") return;
 
     if (e.code === "Space" && imageData) {
       e.preventDefault();
@@ -916,11 +1035,9 @@
       e.preventDefault();
       if (helpModal) helpModal.classList.toggle("open");
     } else if (e.key === "Escape") {
-      if (helpModal) helpModal.classList.remove("open");
-      if (exportModal) exportModal.classList.remove("open");
-      toggleDrawer(false);
-      setOverflow(false);
-      setMaximizedMode(false);
+      if (!overflow.hidden) setOverflow(false);
+      else if (drawer.classList.contains("open")) toggleDrawer(false);
+      else setMaximizedMode(false);
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c" && imageData) {
       e.preventDefault();
       copyCanvasToClipboard();
@@ -987,8 +1104,15 @@
     if (event.target.closest("button,a")) setOverflow(false);
   });
   document.addEventListener("pointerdown", (event) => {
-    if (!overflow.contains(event.target) && !btnMore.contains(event.target)) setOverflow(false);
-  });
+    if (overflow.hidden || overflow.contains(event.target) || btnMore.contains(event.target)) return;
+    setOverflow(false);
+    // Dismiss on a canvas tap before its drawing handler runs. Other buttons
+    // (including tools) should still activate on that same tap.
+    if (canvasBox.contains(event.target)) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  }, true);
 
   function updatePan() {
     btnPan.textContent = t(panMode ? "edit" : "pan");
@@ -1319,6 +1443,7 @@
   }
 
   function finishTabGesture() {
+    closeExportModal();
     cancelCanvasGesture();
     propertyEdit = null;
     leavePanMode();
