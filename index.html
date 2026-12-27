@@ -1259,9 +1259,16 @@
     function appendImageToCanvas(img, pointer = lastPointerCanvasPoint) {
       if (!imageData) return loadImageToCanvas(img);
       const snapshot = createPastedImageSnapshot(img);
-      const pos = pointer ? { x: Math.max(0, Math.round(pointer.x)), y: Math.max(0, Math.round(pointer.y)) }
-        : { x: Math.max(0, Math.round((canvas.width - snapshot.width) / 2)),
-            y: Math.max(0, Math.round((canvas.height - snapshot.height) / 2)) };
+      // The last pointer may be several screens away after scrolling a long image.
+      invalidateCanvasRect();
+      const view = visibleCanvasArea();
+      const inView = pointer && pointer.x >= view.x && pointer.x < view.x + view.width &&
+        pointer.y >= view.y && pointer.y < view.y + view.height;
+      const centered = (origin, span, size, limit) => Math.max(0,
+        Math.min(limit - size, Math.round(origin + (span - size) / 2)));
+      const pos = inView ? { x: Math.round(pointer.x), y: Math.round(pointer.y) }
+        : { x: centered(view.x, view.width, snapshot.width, canvas.width),
+            y: centered(view.y, view.height, snapshot.height, canvas.height) };
       const layer = { ...snapshot, ...pos };
       const layers = [...pastedImages, layer];
       const data = fittedPixels(layers, annotations);
@@ -2005,20 +2012,25 @@
       drawLayers(ctx, pastedImages);
     }
 
-    function renderArea() {
-      // During previews only repaint the visible rectangle. The commit, cancellation
-      // and initial load all repaint the complete document, including offscreen rows.
+    function visibleCanvasArea(padding = 0) {
       const full = { x: 0, y: 0, width: canvas.width, height: canvas.height };
-      if (!gesture || cachedPixels !== imageData) return full;
       const box = canvasBox.getBoundingClientRect();
       const r = getCachedCanvasRect();
       if (!r.width || !r.height) return full;
       const sx = canvas.width / r.width, sy = canvas.height / r.height;
-      const x = Math.max(0, Math.floor((box.left - r.left) * sx) - 2);
-      const y = Math.max(0, Math.floor((box.top - r.top) * sy) - 2);
-      const width = Math.min(canvas.width, Math.ceil((box.right - r.left) * sx) + 2) - x;
-      const height = Math.min(canvas.height, Math.ceil((box.bottom - r.top) * sy) + 2) - y;
+      const left = box.left + canvasBox.clientLeft - r.left;
+      const top = box.top + canvasBox.clientTop - r.top;
+      const x = Math.max(0, Math.floor(left * sx) - padding);
+      const y = Math.max(0, Math.floor(top * sy) - padding);
+      const width = Math.min(canvas.width, Math.ceil((left + canvasBox.clientWidth) * sx) + padding) - x;
+      const height = Math.min(canvas.height, Math.ceil((top + canvasBox.clientHeight) * sy) + padding) - y;
       return width > 0 && height > 0 ? { x, y, width, height } : full;
+    }
+
+    function renderArea() {
+      // Include an antialiasing margin while dragging. Repaint the entire image on commit.
+      return gesture && cachedPixels === imageData ? visibleCanvasArea(2) :
+        { x: 0, y: 0, width: canvas.width, height: canvas.height };
     }
 
     function render() {
@@ -2272,6 +2284,8 @@
 
     canvas.addEventListener("pointerdown", (e) => {
       if (e.button !== 0 || !e.isPrimary || gesture || !imageData || window.__v2Documents?.pan()) return;
+      // Toolbars can move the canvas without a window resize or a scroll event.
+      invalidateCanvasRect();
       propertyEdit = null;
       gesture = {
         id: e.pointerId, tool: currentTool, selection: { ...cuts },

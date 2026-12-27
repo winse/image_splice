@@ -944,9 +944,12 @@ html, body {
   color: var(--accent);
 }
 
-/* Maximize / Focus Mode: hide header, subbar & tabbar so canvas fills 100% viewport */
+/* In focus mode keep gesture controls outside the canvas so its corners
+   remain reachable on touchscreens, even with no keyboard available. */
 .v2-app.v2-maximized .v2-topbar,
-.v2-app.v2-maximized .v2-subbar,
+.v2-app.v2-maximized .v2-subbar-right,
+.v2-app.v2-maximized .v2-privacy-pill,
+.v2-app.v2-maximized .v2-subbar .tool-group,
 .v2-app.v2-maximized .v2-tabbar {
   display: none !important;
 }
@@ -957,29 +960,20 @@ html, body {
 
 .v2-exit-max-btn {
   display: none;
-  position: absolute;
-  top: 12px;
-  right: 16px;
-  z-index: 60;
+  flex: none;
   height: 32px;
-  padding: 0 12px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  background: rgba(15, 23, 42, 0.44);
-  color: #ffffff;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--line-strong);
+  background: #fff;
+  color: var(--ink);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
   cursor: pointer;
-  backdrop-filter: blur(4px);
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
-  opacity: 0.72;
-  transition: opacity 0.16s ease, background 0.16s ease;
-  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.14);
 }
 
 .v2-exit-max-btn:hover {
-  background: rgba(15, 23, 42, 0.82);
-  opacity: 0.96;
+  background: var(--accent-soft);
 }
 
 .v2-app.v2-maximized .v2-exit-max-btn {
@@ -997,7 +991,7 @@ html, body {
 .v2-subbar-left { overflow-x: auto; scrollbar-width: thin; }
 .v2-subbar-left > * { flex: none; }
 .v2-subbar-right { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#btnV2Pan, #v2SaveWarning button {
+#btnV2Pan, #btnV2Cut, #v2SaveWarning button {
   background: white;
   color: var(--ink);
   border: 1px solid var(--line-strong);
@@ -1063,7 +1057,7 @@ html, body {
   .v2-topbar button { min-height: 36px; }
   .v2-topbar .v2-brand { margin-right: 10px; }
   .v2-subbar { height: 44px; gap: 4px; }
-  .v2-subbar button.danger, #btnV2Pan { min-height: 34px; }
+  .v2-subbar button.danger, #btnV2Pan, #btnV2Cut, .v2-exit-max-btn { min-height: 34px; }
   .v2-overflow .v2-seam-controls { padding: 6px; }
 }
 @media (max-width: 760px) {

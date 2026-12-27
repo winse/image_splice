@@ -6,6 +6,7 @@
   let panMode = false;
   const btnPasteLocal = document.getElementById("btnV2PasteLocal");
   const btnPan = document.getElementById("btnV2Pan");
+  const btnCut = document.getElementById("btnV2Cut");
   const btnMore = document.getElementById("btnV2More");
   const overflow = document.getElementById("v2Overflow");
   const btnSaveAs = document.getElementById("btnV2SaveAs");
@@ -112,6 +113,7 @@
         : Boolean(btnSelect && btnSelect.classList.contains("active"))
     );
     if (btnCopy) btnCopy.disabled = !hasImg;
+    btnCut.hidden = !hasImg || !(hasSelection() || getSelectedElement()?.kind === "pastedImage");
     btnPan.disabled = !hasImg;
     if (btnExportMore) btnExportMore.disabled = !hasImg;
     if (btnSaveDraft) btnSaveDraft.disabled = !hasImg;
@@ -123,6 +125,10 @@
   if (btnSave) observer.observe(btnSave, { attributes: true, attributeFilter: ["disabled"] });
   if (btnSelect) observer.observe(btnSelect, { attributes: true, attributeFilter: ["class", "aria-pressed", "disabled"] });
   syncV2Buttons();
+  // Drawers, tool columns and save warnings can reposition the canvas without
+  // a window resize. Refresh hit testing throughout layout transitions.
+  const layoutObserver = new ResizeObserver(invalidateCanvasRect);
+  layoutObserver.observe(canvasBox);
 
   // Bilingual UI application
   function applyI18n() {
@@ -133,7 +139,7 @@
       [btnDrafts, "drafts"],
       [btnPasteLocal, "pasteLocal"], [btnMore, "more"],
       [btnSaveAs, "draftAs"], [document.getElementById("btnV2RecoveryExport"), "exportNow"],
-      [btnQuickDelete, "remove"], [document.getElementById("v2EmptyHint"), "emptyHint"],
+      [btnCut, "cut"], [btnQuickDelete, "remove"], [document.getElementById("v2EmptyHint"), "emptyHint"],
       [btnImport, "importFile"],
       [btnDemo, "demo"],
       [btnHelp, "help"],
@@ -335,6 +341,7 @@
     }
   }
   btnCopy.addEventListener("click", () => copyCanvasToClipboard());
+  btnCut.addEventListener("click", () => copyCanvasToClipboard(true));
   btnPasteLocal.addEventListener("click", pasteFromInAppClipboard);
 
   function pasteFromInAppClipboard() {
@@ -942,6 +949,7 @@
       const mappedTool = toolShortcuts[e.key.toLowerCase()];
       if (mappedTool) {
         e.preventDefault();
+        leavePanMode();
         setTool(mappedTool);
       }
     }
@@ -1008,12 +1016,13 @@
       updatePan();
     }
   });
-  window.addEventListener("blur", () => {
+  function leavePanMode() {
     panMode = false;
     isSpacePanning = false;
     endPan();
     updatePan();
-  });
+  }
+  window.addEventListener("blur", leavePanMode);
 
   canvasBox.addEventListener("pointerdown", (event) => {
     if ((!panMode && !isSpacePanning) || !imageData) return;
@@ -1312,10 +1321,7 @@
   function finishTabGesture() {
     cancelCanvasGesture();
     propertyEdit = null;
-    endPan();
-    panMode = false;
-    isSpacePanning = false;
-    updatePan();
+    leavePanMode();
   }
 
   function switchToTab(targetId) {
@@ -1387,7 +1393,15 @@
   function setMaximizedMode(on) {
     if (!appRootEl) return;
     const next = typeof on === "boolean" ? on : !appRootEl.classList.contains("v2-maximized");
+    if (next === appRootEl.classList.contains("v2-maximized")) return;
+    cancelCanvasGesture();
+    endPan();
+    if (next) {
+      toggleDrawer(false);
+      setOverflow(false);
+    }
     appRootEl.classList.toggle("v2-maximized", next);
+    invalidateCanvasRect();
   }
 
   if (btnMaximize) btnMaximize.addEventListener("click", () => setMaximizedMode(true));
@@ -1396,6 +1410,9 @@
   // === Photoshop-style 1-Column / 2-Column Left Tool Panel ===
   const toolRailEl = document.getElementById("v2ToolRail");
   const btnToggleRail = document.getElementById("btnV2ToggleRail");
+  toolRailEl.addEventListener("click", (event) => {
+    if (event.target.closest(".btn-tool")) leavePanMode();
+  }, true);
 
   function updateRailToggleTitle(isTwoCol) {
     if (!btnToggleRail) return;

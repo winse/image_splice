@@ -69,6 +69,7 @@
     <div class="v2-subbar">
       <div class="v2-subbar-left">
         <button type="button" id="btnV2Pan" aria-pressed="false" disabled>平移</button>
+        <button type="button" id="btnV2Cut" aria-keyshortcuts="Control+X Meta+X" hidden>剪切</button>
         <button id="btnQuickDelete" class="danger" style="display: none;">删除 (Del)</button>
         <span id="v2PrivacyPill" class="v2-privacy-pill">● 100% Local · 图片不上传</span>
         <div id="strokeConfig" class="tool-group" style="display: none;">
@@ -95,6 +96,7 @@
       <div class="v2-subbar-right" style="color:#64748b;font-size:12px;">
         <span id="v2SubHint">纵向/横向拖拽选区按 Delete 剪接 · Alt 强选 · Space 拖拽平移 · ? 快捷键</span>
       </div>
+      <button id="btnV2ExitMaximize" type="button" class="v2-exit-max-btn" title="退出最大化 (F / Esc)">退出最大化 (F / Esc)</button>
     </div>
 
     <!-- 3. Studio Workspace (Left Icon Rail + Docked Drafts Sidebar + Full-Bleed Canvas Stage) -->
@@ -286,7 +288,6 @@
             <div id="v2EmptyHint" class="v2-empty-kbd">提示：直接按 <kbd>Ctrl</kbd> / <kbd>Cmd</kbd> + <kbd>V</kbd> 粘贴截图，再次粘贴可在鼠标处追加副图</div>
           </div>
         </div>
-        <button id="btnV2ExitMaximize" type="button" class="v2-exit-max-btn" title="退出最大化 (F / Esc)">退出最大化 (F / Esc)</button>
         <div id="metrics" class="v2-statusbar metric"></div>
       </section>
     </div>

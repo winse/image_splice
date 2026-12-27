@@ -45,6 +45,26 @@ def project(base, layers=(), annotations=(), seam="none"):
 
 
 class Studio(BrowserTest):
+    def test_maximize_preserves_cut_coordinates(self):
+        original = bands(400, 360)
+        self.load(original)
+        # Hover first so the normal layout's canvas bounds have been read.
+        ActionChains(self.driver).move_to_element(self.el("mainCanvas")).perform()
+        self.keys("f")
+        self.assertTrue(self.el("btnV2ExitMaximize").is_displayed())
+        self.drag((70, 160), (70, 200))
+        self.keys(Keys.DELETE)
+        self.keys(Keys.ESCAPE)
+        self.size(400, 320)
+        result = self.png()
+        self.assertEqual(result.getpixel((70, 159)), original.getpixel((70, 159)))
+        self.assertEqual(result.getpixel((70, 160)), original.getpixel((70, 200)))
+        # Moving the toolbar back must also invalidate the previous origin.
+        self.drag((70, 60), (70, 90))
+        self.keys(Keys.DELETE)
+        self.size(400, 290)
+        self.assertEqual(self.png().getpixel((70, 60)), original.getpixel((70, 90)))
+
     def test_demo_history(self):
         self.assertTrue(self.el("v2TabBar").is_displayed())
         self.assertFalse(self.el("v2SeamControls").is_displayed())
@@ -440,6 +460,42 @@ class Storage(BrowserTest):
 
 
 class Clipboard(BrowserTest):
+    def test_paste_in_visible_part_of_long_image(self):
+        overlay = Image.new("RGBA", (64, 32), PURPLE)
+        self.load(overlay)
+        self.click("btnV2Copy")
+        self.assertEqual(self.clipboard(), overlay)
+        self.click("btnV2AddTab")
+        self.load(Image.new("RGBA", (260, 5000), BLUE))
+        self.js('document.querySelector(".canvas-box").scrollTop = 420')
+        self.frame()
+        x, y, top, bottom = self.js("""
+            const c = arguments[0].getBoundingClientRect();
+            const box = document.querySelector(".canvas-box");
+            const b = box.getBoundingClientRect();
+            return [c.left, c.top, Math.max(c.top, b.top + box.clientTop),
+                    Math.min(c.bottom, b.top + box.clientTop + box.clientHeight)];
+            """, self.el("mainCanvas"))
+        self.click("btnV2PasteLocal")
+        self.wait.until(lambda d: self.el("btnUndo").is_enabled())
+        layer, = self.project()["overlays"]
+        self.assertEqual(layer["x"], 98)
+        self.assertAlmostEqual(y + layer["y"] + 16, (top + bottom) / 2, delta=1)
+        self.assertEqual(self.png().getpixel((130, layer["y"] + 16)), PURPLE)
+
+        # A keyboard paste with the cursor over visible pixels takes priority.
+        self.click("btnUndo")
+        self.wait.until(lambda d: self.el("btnRedo").is_enabled())
+        pointer = (round(x + 40), round(top + 90))
+        chain = ActionChains(self.driver)
+        chain.w3c_actions.pointer_action.move_to_location(*pointer)
+        chain.perform()
+        self.js('window.dispatchEvent(new ClipboardEvent("paste", {cancelable: true}))')
+        self.wait.until(lambda d: self.el("btnUndo").is_enabled())
+        layer, = self.project()["overlays"]
+        self.assertAlmostEqual(x + layer["x"], pointer[0], delta=1)
+        self.assertAlmostEqual(y + layer["y"], pointer[1], delta=1)
+
     def test_failed_cut_keeps_previous_copy(self):
         original = bands(200, 140)
         self.load(original)
@@ -607,6 +663,21 @@ class History(BrowserTest):
 
 
 class Touch(BrowserTest):
+    def test_pen_exits_pan_mode(self):
+        self.cdp("Emulation.setTouchEmulationEnabled", enabled=True, maxTouchPoints=1)
+        self.cdp("Emulation.setDeviceMetricsOverride", width=390, height=844,
+                 deviceScaleFactor=1, mobile=True)
+        self.load(Image.new("RGBA", (240, 360), BLUE))
+        self.tap("btnV2Pan")
+        self.assertEqual(self.el("btnV2Pan").get_attribute("aria-pressed"), "true")
+        self.tap("btnFreehand")
+        self.assertEqual(self.el("btnV2Pan").get_attribute("aria-pressed"), "false")
+        left, top = self.js("""const r = arguments[0].getBoundingClientRect();
+                               return [r.left, r.top]""", self.el("mainCanvas"))
+        self.touch((left + 40, top + 80), (left + 160, top + 80))
+        self.assertTrue(self.el("btnUndo").is_enabled())
+        self.assertNotEqual(self.png().getpixel((100, 80)), BLUE)
+
     def touch(self, start, end=None, cancel=False):
         def action(event, point):
             points = [{"x": point[0], "y": point[1], "id": 1}] if point else []
