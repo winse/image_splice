@@ -713,7 +713,8 @@ class Storage(BrowserTest):
         expected = self.png()
         self.assertNotEqual(expected, bands(280, 180))
         self.js("releaseDecode()")
-        self.wait.until(lambda d: "400×220" in self.css(".v2-tab:nth-child(1)").text)
+        self.wait.until(lambda d: self.js(
+            "return document.querySelector('.v2-tab:nth-child(1)')?.textContent.includes('400×220')"))
         self.size(280, 180)
         self.assertEqual(self.png(), expected)
         self.click("btnUndo")
