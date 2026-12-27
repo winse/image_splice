@@ -1,149 +1,663 @@
-import os
-import time
-from selenium import webdriver
-from selenium.webdriver.chrome.options import Options
-from selenium.webdriver.chrome.service import Service
+"""Browser regressions for the actual Pages build. See README.md in this directory."""
+
+import json
+import unittest
+
+from PIL import Image, ImageDraw
 from selenium.webdriver.common.action_chains import ActionChains
-from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
-from selenium.webdriver.support.ui import Select
 
-REPO_ROOT = os.getcwd()
-SHOT_DIR = os.path.join(REPO_ROOT, "docs", "screenshots")
-os.makedirs(SHOT_DIR, exist_ok=True)
+from browser import BrowserTest, Evidence, FIXTURES, decode, image_url
 
 
-def run_e2e():
-    html = open(os.path.join(REPO_ROOT, "dist", "index.html"), encoding="utf-8").read()
-    html = html.replace('<script async src="https://www.googletagmanager.com/gtag/js?id=G-B95PMP65K6"></script>', "")
+BLUE = (40, 115, 137, 255)
+PURPLE = (51, 17, 102, 255)
 
-    opts = Options()
-    opts.binary_location = "/usr/bin/chromium"
-    opts.add_argument("--headless=new")
-    opts.add_argument("--no-sandbox")
-    opts.add_argument("--disable-dev-shm-usage")
-    opts.add_argument("--window-size=1360,960")
-    opts.set_capability("goog:loggingPrefs", {"browser": "ALL"})
 
-    driver = webdriver.Chrome(service=Service("/usr/bin/chromedriver"), options=opts)
-    results = []
+def bands(width=100, height=100):
+    """Each pixel independently encodes its original column and row."""
+    image = Image.new("RGBA", (width, height))
+    image.putdata([(x % 256, y % 256, 137, 255) for y in range(height) for x in range(width)])
+    return image
 
-    try:
-        driver.get("about:blank")
-        driver.execute_script("document.open(); document.write(arguments[0]); document.close();", html)
-        time.sleep(0.5)
 
-        if driver.execute_script("return document.documentElement.lang;") != "zh-CN":
-            driver.find_element(By.ID, "btnV2Lang").click()
-            time.sleep(0.2)
+def corners():
+    image = Image.new("RGBA", (180, 120), BLUE)
+    pen = ImageDraw.Draw(image)
+    pen.rectangle((0, 0, 39, 39), "red")
+    pen.rectangle((140, 0, 179, 39), "green")
+    pen.rectangle((0, 80, 39, 119), "yellow")
+    pen.rectangle((140, 80, 179, 119), "blue")
+    pen.rectangle((45, 44, 71, 78), (0, 0, 0, 0))
+    return image
 
-        assert driver.find_element(By.ID, "btnEmptyDemo").is_displayed()
-        assert driver.find_element(By.ID, "v2TabBar").is_displayed()
-        assert not driver.find_element(By.ID, "v2SeamControls").is_displayed()
-        driver.save_screenshot(os.path.join(SHOT_DIR, "01-empty-state.png"))
-        results.append(("01-empty-state", "PASS", "Empty state, tab bar, 100% Local badge visible"))
 
-        driver.find_element(By.ID, "btnEmptyDemo").click()
-        time.sleep(0.5)
-        dims = driver.execute_script("const c = document.getElementById('mainCanvas'); return {w: c.width, h: c.height, hidden: c.hidden};")
-        assert not dims["hidden"] and dims["w"] == 760 and dims["h"] >= 900
-        init_h = dims["h"]
-        assert driver.find_element(By.ID, "v2SeamControls").is_displayed()
-        for tool_btn_id in ("btnMosaic", "btnFreehand", "btnArrow", "btnLine", "btnRect", "btnCircle", "btnNumber", "btnText"):
-            driver.find_element(By.ID, tool_btn_id).click()
-            time.sleep(0.08)
-            assert not driver.find_element(By.ID, "v2SeamControls").is_displayed(), f"Seam controls should hide for {tool_btn_id}"
-        driver.find_element(By.ID, "btnSelect").click()
-        time.sleep(0.08)
-        assert driver.find_element(By.ID, "v2SeamControls").is_displayed()
-        driver.save_screenshot(os.path.join(SHOT_DIR, "02-demo-loaded.png"))
-        results.append(("02-demo-loaded", "PASS", f"Demo loaded in Tab 1 ({dims['w']}x{init_h}) & seam controls restricted to range tool"))
+def layer(image, x, y, width=None, height=None):
+    return {"dataUrl": image_url(image), "x": x, "y": y,
+            "width": width or image.width, "height": height or image.height}
 
-        Select(driver.find_element(By.ID, "v2SeamStyle")).select_by_value("jagged")
-        canvas = driver.find_element(By.ID, "mainCanvas")
-        driver.execute_script("arguments[0].scrollIntoView({block:'center'});", canvas)
-        time.sleep(0.2)
-        rect = driver.execute_script("return arguments[0].getBoundingClientRect();", canvas)
-        cy = rect["height"] / 2
-        start_y_off = int(310 * (rect["height"] / init_h) - cy)
-        end_y_off = int(610 * (rect["height"] / init_h) - cy)
-        ActionChains(driver).move_to_element_with_offset(canvas, 0, start_y_off).click_and_hold().move_by_offset(0, end_y_off - start_y_off).release().perform()
-        time.sleep(0.25)
-        ActionChains(driver).send_keys(Keys.DELETE).perform()
-        time.sleep(0.4)
-        after_y = driver.execute_script("const c = document.getElementById('mainCanvas'); return {w: c.width, h: c.height};")
-        assert after_y["h"] < 800
-        tab1_h = after_y["h"]
-        driver.find_element(By.ID, "btnUndo").click()
-        time.sleep(0.35)
-        after_undo = driver.execute_script("const c = document.getElementById('mainCanvas'); return {w: c.width, h: c.height, sh: c.style.height};")
-        assert after_undo["w"] == 760 and after_undo["h"] == init_h, f"Undo should restore height {init_h}, got {after_undo}"
-        driver.find_element(By.ID, "btnRedo").click()
-        time.sleep(0.35)
-        after_redo = driver.execute_script("const c = document.getElementById('mainCanvas'); return {w: c.width, h: c.height};")
-        assert after_redo["w"] == 760 and after_redo["h"] == tab1_h, f"Redo should restore height {tab1_h}, got {after_redo}"
-        driver.save_screenshot(os.path.join(SHOT_DIR, "03-jagged-seam-cut.png"))
-        results.append(("03-jagged-seam-cut", "PASS", f"Tab 1 vertical jagged cut + undo/redo: {init_h}px -> {tab1_h}px -> {after_undo['h']}px -> {after_redo['h']}px"))
 
-        driver.execute_script("window.prompt = () => '长图教程-1';")
-        tab1_el = driver.find_element(By.CSS_SELECTOR, '.v2-tab[data-tab-id="tab_1"]')
-        ActionChains(driver).double_click(tab1_el).perform()
-        time.sleep(0.2)
-        driver.save_screenshot(os.path.join(SHOT_DIR, "09-multitab-tab1-edited.png"))
+def project(base, layers=(), annotations=(), seam="none"):
+    return {"schemaVersion": 2, "app": "ImageSplice Pro", "title": "Selenium",
+            "baseImageDataUrl": image_url(base), "seamStyle": seam,
+            "canvas": {"width": base.width, "height": base.height},
+            "annotations": annotations, "overlays": layers, "numberCounter": 1}
 
-        driver.find_element(By.ID, "btnV2AddTab").click()
-        time.sleep(0.35)
-        assert driver.find_element(By.ID, "btnEmptyDemo").is_displayed()
-        summary = driver.execute_script("return window.__v2Tabs.getTabsSummary();")
-        assert len(summary) == 2 and summary[0]["hasImage"] and not summary[1]["hasImage"]
-        driver.save_screenshot(os.path.join(SHOT_DIR, "10-multitab-tab2-empty.png"))
-        results.append(("09-10-multitab-new", "PASS", "Created Tab 2 empty while Tab 1 buffered"))
 
-        driver.execute_script("""
-          const c = document.createElement('canvas');
-          c.width = 680; c.height = 520;
-          const g = c.getContext('2d');
-          g.fillStyle = '#0f172a'; g.fillRect(0, 0, 680, 520);
-          g.fillStyle = '#e2e8f0'; g.font = 'bold 15px monospace';
-          g.fillText('Tab 2 — Independent Buffer', 24, 36);
-          const img = new Image();
-          img.onload = () => loadImageToCanvas(img);
-          img.src = c.toDataURL('image/png');
-        """)
-        time.sleep(0.5)
-        driver.execute_script("window.prompt = () => '终端日志-2';")
-        tab2_el = driver.find_element(By.CSS_SELECTOR, '.v2-tab[data-tab-id="tab_2"]')
-        ActionChains(driver).double_click(tab2_el).perform()
-        time.sleep(0.2)
+class Studio(BrowserTest):
+    def test_demo_history(self):
+        self.assertTrue(self.el("v2TabBar").is_displayed())
+        self.assertFalse(self.el("v2SeamControls").is_displayed())
+        self.click("btnEmptyDemo")
+        self.size(760, 980)
+        self.assertTrue(self.el("v2SeamControls").is_displayed())
+        for tool in ("Mosaic", "Freehand", "Arrow", "Line", "Rect", "Circle", "Number", "Text"):
+            self.click("btn" + tool)
+            self.assertFalse(self.el("v2SeamControls").is_displayed(), tool)
+        self.click("btnSelect")
+        self.assertTrue(self.el("v2SeamControls").is_displayed())
+        self.assertEqual(self.el("v2SeamStyle").get_property("value"), "none")
+        self.drag((150, 290), (150, 630))
+        self.keys(Keys.DELETE)
+        for button, h, y in [(None, 640, 360), ("btnUndo", 980, 700), ("btnRedo", 640, 360)]:
+            if button:
+                self.click(button)
+            self.size(760, h)
+            doc = self.project()
+            self.assertEqual(doc["canvas"], {"width": 760, "height": h})
+            self.assertEqual(doc["annotations"][0]["pos"], {"x": 690, "y": y})
 
-        Select(driver.find_element(By.ID, "v2SeamStyle")).select_by_value("dashed")
-        time.sleep(0.15)
-        ActionChains(driver).move_to_element_with_offset(canvas, -70, 0).click_and_hold().move_by_offset(130, 0).release().perform()
-        time.sleep(0.25)
-        ActionChains(driver).send_keys(Keys.BACKSPACE).perform()
-        time.sleep(0.4)
-        after_x = driver.execute_script("const c = document.getElementById('mainCanvas'); return {w: c.width, h: c.height};")
-        assert after_x["w"] < 680 and after_x["h"] == 520
-        driver.save_screenshot(os.path.join(SHOT_DIR, "11-multitab-tab2-edited.png"))
-        results.append(("11-multitab-tab2-edited", "PASS", f"Tab 2 horizontal cut: 680px -> {after_x['w']}px"))
+    def test_tabs_seams_and_shortcuts(self):
+        self.click("btnEmptyDemo")
+        self.size(760, 980)
+        self.select("v2SeamStyle", "jagged")
+        self.drag((180, 310), (180, 610))
+        self.keys(Keys.DELETE)
+        self.size(760, 690)
+        ActionChains(self.driver).double_click(self.css(".v2-tab-title")).perform()
+        prompt = self.driver.switch_to.alert
+        prompt.send_keys("Tutorial")
+        prompt.accept()
+        self.click("btnV2AddTab")
+        self.assertTrue(self.el("btnEmptyDemo").is_displayed())
+        self.load(bands(680, 520))
+        self.select("v2SeamStyle", "dashed")
+        self.drag((270, 130), (400, 130))
+        self.keys(Keys.BACKSPACE)
+        self.size(556, 520)
+        self.tab(1)
+        self.size(760, 690)
+        self.assertEqual(self.css(".v2-tab.active .v2-tab-title").text, "Tutorial")
+        self.assertEqual(self.el("v2SeamStyle").get_property("value"), "jagged")
+        self.click("btnV2Lang")
+        self.assertEqual(self.css(".v2-tab.active .v2-tab-title").text, "Tutorial")
+        self.tab(2)
+        self.size(556, 520)
+        self.assertEqual(self.el("v2SeamStyle").get_property("value"), "dashed")
 
-        driver.find_element(By.CSS_SELECTOR, '.v2-tab[data-tab-id="tab_1"]').click()
-        time.sleep(0.4)
-        restored_t1 = driver.execute_script("const c = document.getElementById('mainCanvas'); return {w: c.width, h: c.height, seam: window.__v2SeamStyle};")
-        assert restored_t1["w"] == 760 and restored_t1["h"] == tab1_h and restored_t1["seam"] == "jagged"
-        driver.save_screenshot(os.path.join(SHOT_DIR, "12-multitab-switch-back.png"))
-        results.append(("12-multitab-switch-back", "PASS", "Tab 1 restored intact"))
+    def test_rotate_demo(self):
+        self.click("btnEmptyDemo")
+        self.size(760, 980)
+        self.click("btnRotateR")
+        self.frame()
+        self.assertEqual(self.png().size, (980, 760))
+        self.size(980, 760)
+        doc = self.project()
+        self.assertEqual(doc["annotations"][0]["pos"], {"x": 280, "y": 690})
+        self.click("btnUndo")
+        self.size(760, 980)
+        self.click("btnRedo")
+        self.size(980, 760)
 
-        logs = driver.get_log("browser")
-        js_errors = [l for l in logs if l["level"] == "SEVERE" and l["source"] == "javascript"]
-        assert not js_errors, f"JS runtime errors: {js_errors}"
-        results.append(("js-runtime-errors", "PASS", "0 uncaught JS runtime errors"))
-    finally:
-        driver.quit()
 
-    for name, status, detail in results:
-        print(f"[{status}] {name}: {detail}")
+class Output(BrowserTest):
+    def test_corners_and_formats(self):
+        original = corners()
+        self.load(original)
+        for button, transpose in (
+            ("btnRotateR", Image.Transpose.ROTATE_270),
+            ("btnRotateL", Image.Transpose.ROTATE_90),
+            ("btnFlipH", Image.Transpose.FLIP_LEFT_RIGHT),
+            ("btnFlipV", Image.Transpose.FLIP_TOP_BOTTOM),
+        ):
+            self.click(button)
+            self.frame()
+            self.assertEqual(self.png(), original.transpose(transpose), button)
+            self.click("btnUndo")
+            self.wait.until(lambda d: self.el("btnRedo").is_enabled())
+            self.assertEqual(self.png(), original, button)
+        for _ in range(4):
+            self.click("btnRotateR")
+            self.frame()
+        self.assertEqual(self.png(), original)
+        for _ in range(2):
+            self.click("btnFlipH")
+            self.frame()
+        self.assertEqual(self.png(), original)
+        for mime, suffix, fmt in (("image/jpeg", ".jpg", "JPEG"), ("image/webp", ".webp", "WEBP")):
+            self.click("btnV2ExportMore")
+            self.select("v2ExportFormat", mime)
+            with Image.open(self.download("btnV2ExportDownload", suffix)) as result:
+                self.assertEqual(result.format, fmt)
+                self.assertEqual(result.size, original.size)
+                for point in [(20, 20), (160, 20), (20, 100), (160, 100)]:
+                    actual = result.convert("RGB").getpixel(point)
+                    expected = original.getpixel(point)[:3]
+                    self.assertLess(max(abs(a-b) for a, b in zip(actual, expected)), 12)
+
+    def test_source_resolution(self):
+        source = Image.new("RGBA", (64, 32), PURPLE)
+        source.putpixel((2, 3), BLUE)
+        self.upload_project(project(bands(200, 120), [layer(source, 20, 25, 16, 8)]))
+        self.size(200, 120)
+        self.click("btnRotateR")
+        self.frame()
+        path = self.project_path()
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(len(doc["overlays"]), 1)
+        result = doc["overlays"][0]
+        self.assertEqual([result[k] for k in ("x", "y", "width", "height")], [87, 20, 8, 16])
+        self.assertEqual(decode(result["dataUrl"]), source.transpose(Image.Transpose.ROTATE_270))
+        self.click("btnV2AddTab")
+        self.upload(path)
+        self.size(120, 200)
+        self.assertEqual(self.png().getpixel((91, 23)), PURPLE)
+        self.assertEqual(decode(self.project()["overlays"][0]["dataUrl"]).size, (32, 64))
+
+    def test_cache_pressure(self):
+        layers = []
+        for i in range(17):
+            image = Image.new("RGBA", (12, 12), (20 + i, 40, 30, 255))
+            image.putpixel((0, 0), (0, 0, 0, 0))
+            layers.append(layer(image, 6 + i*20, 24))
+        self.upload_project(project(bands(400, 240), layers))
+        self.size(400, 240)
+        for reopen in (False, True):
+            if reopen:
+                self.click("btnV2AddTab")
+                self.upload(path)
+                self.size(400, 240)
+            path = self.project_path()
+            doc = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(len(doc["overlays"]), 17)
+            result = self.png()
+            for i, overlay in enumerate(doc["overlays"]):
+                expected = (20 + i, 40, 30, 255)
+                self.assertEqual(decode(overlay["dataUrl"]).getpixel((6, 6)), expected, i)
+                self.assertEqual(result.getpixel((12 + i*20, 30)), expected)
+                self.assertEqual(result.getpixel((6 + i*20, 24)), (6 + i*20 & 255, 24, 137, 255))
+
+    def test_legacy_project_and_draft(self):
+        old = json.loads((FIXTURES / "legacy.draft.json").read_text(encoding="utf-8"))
+        self.drafts(old)
+        self.open_draft()
+        self.size(320, 200)
+        self.assertEqual(self.png().getpixel((70, 70)), PURPLE)
+        self.click("btnV2AddTab")
+        self.upload(FIXTURES / "legacy.isplice.json")
+        self.size(320, 200)
+        self.click("btnFlipH")
+        self.frame()
+        path = self.project_path()
+        self.click("btnV2AddTab")
+        self.upload(path)
+        self.size(320, 200)
+        result = self.png()
+        self.assertEqual(result.getpixel((249, 70)), PURPLE)
+        self.assertEqual(result.getpixel((279, 70)), (34, 170, 68, 255))
+        doc = self.project()
+        self.assertEqual(doc["schemaVersion"], 2)
+        self.assertEqual(doc["seamStyle"], "jagged")
+        self.assertEqual(len(doc["overlays"]), 2)
+        self.assertEqual(doc["numberCounter"], 2)
+        number, text, path = doc["annotations"]
+        self.assertEqual(number["pos"], {"x": 100, "y": 136})
+        self.assertEqual(text["val"], "V2")
+        self.assertEqual(path["points"][0], {"x": 270, "y": 140})
+
+
+class Editing(BrowserTest):
+    def shortcut(self, letter):
+        ActionChains(self.driver).key_down(Keys.CONTROL).send_keys(letter).key_up(Keys.CONTROL).perform()
+        self.frame()
+
+    def test_mixed_selection(self):
+        self.load(bands())
+        self.drag((30, 10), (30, 30))
+        self.drag((40, 55), (50, 55), Keys.CONTROL)
+        self.shortcut("c")
+        self.click("btnV2Copy")
+        self.shortcut("x")
+        self.assertEqual(self.js("return clipboardProbe.attempts"), 0)
+        self.assertFalse(self.el("btnUndo").is_enabled())
+        self.size(100, 100)
+        self.keys(Keys.DELETE)
+        self.size(90, 80)
+        self.assertEqual(self.png().getpixel((40, 10)), (50, 30, 137, 255))
+
+    def test_zoomed_selection(self):
+        original = bands()
+        self.load(original)
+        self.js("""for (let i=0; i<2; i++) arguments[0].dispatchEvent(
+            new WheelEvent("wheel", {bubbles:true,ctrlKey:true,deltaY:-100}));""",
+            self.el("mainCanvas"))
+        self.frame()
+        self.assertEqual(self.el("mainCanvas").size["width"], 120)
+        for i, (start, end, box, size) in enumerate([
+            ((30, 10), (30, 20), (0, 8, 100, 17), (100, 91)),
+            ((20, 30), (10, 30), (8, 0, 17, 100), (91, 100)),
+        ]):
+            self.drag(start, end)
+            self.shortcut("x")
+            self.assertEqual(self.clipboard(i), original.crop(box))
+            self.size(*size)
+            self.assertEqual(self.png().getpixel((size[0]-1, size[1]-1)), (99, 99, 137, 255))
+            self.click("btnUndo")
+            self.size(100, 100)
+
+    def test_seam_boundary(self):
+        for axis in ("x", "y"):
+            if axis == "y":
+                self.click("btnV2AddTab")
+            def point(offset):
+                return {"x": offset, "y": 80} if axis == "x" else {"x": 80, "y": offset}
+
+            marks = [{"type": "number", "val": n, "pos": point(n), "size": 12,
+                      "color": "#ff4d4f"} for n in [99, 100, 150, 200, 201]]
+            self.upload_project(project(bands(500, 500), annotations=marks, seam="jagged"))
+            self.size(500, 500)
+            self.drag(tuple(point(100).values()), tuple(point(200).values()), Keys.ALT)
+            self.keys(Keys.DELETE)
+            self.size(*((410, 500) if axis == "x" else (500, 410)))
+            doc = self.project()
+            self.assertEqual([a["pos"][axis] for a in doc["annotations"]], [99, 100, 100, 110, 111])
+
+    def test_editable_cut(self):
+        overlays = [
+            layer(Image.new("RGBA", (16, h), (20 + x, 25, 30, 255)), x, y)
+            for x, y, h in [(10, 10, 50), (40, 70, 20), (70, 23, 10)]
+        ]
+        self.upload_project(project(bands(), overlays, seam="solid"))
+        self.size(100, 100)
+        self.drag((92, 20), (92, 40))
+        self.keys(Keys.DELETE)
+        self.size(100, 82)
+        doc = self.project()
+        self.assertEqual([(o["y"], o["height"]) for o in doc["overlays"]], [(10, 32), (52, 20)])
+        source = decode(doc["overlays"][0]["dataUrl"])
+        self.assertEqual([source.getpixel((6, y))[3] for y in (9, 10, 11, 12)], [255, 0, 0, 255])
+        self.click("btnUndo")
+        self.size(100, 100)
+        self.assertEqual(len(self.project()["overlays"]), 3)
+        self.click("btnRedo")
+        self.size(100, 82)
+        self.drag((13, 14), (48, 14))
+        output = self.png()
+        self.assertEqual(output.getpixel((13, 14)), (13, 14, 137, 255))
+        self.assertEqual(output.getpixel((48, 14)), (30, 25, 30, 255))
+
+
+class Storage(BrowserTest):
+    def test_transaction_rollback(self):
+        result = self.driver.execute_async_script("""
+            const done = arguments[0];
+            async function rollback() {
+              const first = await saveDraftRecord({id:'one', title:'draft', payload:{value:0}});
+              const newer = await saveDraftRecord({...first, payload:{value:1}}, first.revision);
+              const {record} = await renameDraftRecord('one', 'renamed');
+              const rejected = [];
+              for (const method of ['put', 'delete']) {
+                const saved = IDBObjectStore.prototype[method];
+                IDBObjectStore.prototype[method] = function(...args) {
+                  const request = saved.apply(this, args);
+                  request.onsuccess = () => this.transaction.abort();
+                  return request;
+                };
+                try {
+                  if (method === 'put') {
+                    await saveDraftRecord({...record, payload:{value:2}}, record.revision);
+                  } else {
+                    await deleteDraftRecord('one', record.revision);
+                  }
+                } catch { rejected.push(method); }
+                finally { IDBObjectStore.prototype[method] = saved; }
+              }
+              try { await saveDraftRecord(newer, newer.revision); }
+              catch (e) { rejected.push(e.name); }
+              const [actual] = await listDrafts();
+              return [rejected, actual.title, actual.payload.value, actual.revision === record.revision];
+            }
+            rollback().then(done, e => done(String(e)));""")
+        self.assertEqual(result, [["put", "delete", "DraftConflict"], "renamed", 1, True])
+
+    def test_cancel_and_save_as(self):
+        self.load(bands(400, 240))
+        self.save_draft("A")
+        initial = self.wait.until(lambda d: self.drafts())
+        self.assertEqual([row["title"] for row in initial], ["A"])
+        self.click("btnFlipH")
+        self.save_draft(None)
+        self.click("btnV2Demo")
+        self.size(760, 980)
+        self.save_draft(None)
+        self.driver.refresh()
+        self.assertEqual(self.drafts(), initial)
+        self.open_draft()
+        self.size(400, 240)
+        self.click("btnV2Demo")
+        self.size(760, 980)
+        self.save_draft("B")
+        self.wait.until(lambda d: len(self.drafts()) == 2)
+        self.assertEqual(sorted((r["title"], r["width"]) for r in self.drafts()),
+                         [("A", 400), ("B", 760)])
+
+    def test_failed_storage(self):
+        self.load(bands())
+        self.js("indexedDB.open = () => {throw new Error('Simulated storage failure')}")
+        self.save_draft("No database")
+        self.wait.until(lambda d: self.el("btnV2RecoveryExport").is_displayed())
+        path = self.download("btnV2RecoveryExport", ".isplice.json")
+        self.assertEqual(decode(json.loads(path.read_text())["baseImageDataUrl"]), bands())
+        self.driver.refresh()
+        self.assertEqual(self.drafts(), [])
+
+    def test_concurrent_edits(self):
+        self.drafts(json.loads((FIXTURES / "legacy.draft.json").read_text(encoding="utf-8")))
+        first = self.driver.current_window_handle
+        for second in (False, True):
+            if second:
+                self.driver.switch_to.new_window("tab")
+                self.navigate()
+            self.open_draft()
+            self.size(320, 200)
+        self.click("btnFlipH")
+        self.save_draft("Winner")
+        self.wait.until(lambda d: self.drafts()[0]["title"] == "Winner")
+        self.driver.switch_to.window(first)
+        self.click("btnRotateL")
+        self.size(200, 320)
+        self.save_draft("Other")
+        self.wait.until(lambda d: self.el("btnV2SaveAs").is_displayed())
+        self.assertEqual([r["title"] for r in self.drafts()], ["Winner"])
+        self.click("btnV2SaveAs")
+        alert = self.driver.switch_to.alert
+        alert.send_keys("Other")
+        alert.accept()
+        self.wait.until(lambda d: len(self.drafts()) == 2)
+        self.assertEqual(sorted((r["title"], r["width"]) for r in self.drafts()),
+                         [("Other", 200), ("Winner", 320)])
+
+    def test_delayed_history_isolation(self):
+        # Leave a non-original pixel version in history so the browser has a
+        # real PNG to decode. Intercept only the browser API, never editor state.
+        self.load(bands(400, 240))
+        self.click("btnV2AddTab")
+        self.load(bands(280, 180))
+        self.tab(1)
+        self.drag((140, 20), (140, 40))
+        self.keys(Keys.DELETE)
+        self.size(400, 220)
+        self.js("""
+            const encode = HTMLCanvasElement.prototype.toBlob;
+            HTMLCanvasElement.prototype.toBlob = function(cb, ...args) {
+              return encode.call(this, blob => { cb(blob); window.encoded = true; }, ...args);
+            };""")
+        self.drag((140, 20), (140, 40))
+        self.keys(Keys.DELETE)
+        self.size(400, 200)
+        self.wait.until(lambda d: self.js("return window.encoded"))
+        self.js("""
+            const desc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
+            Object.defineProperty(HTMLImageElement.prototype, 'src', {
+              ...desc, set(url) {
+                if (!window.releaseDecode && String(url).startsWith('blob:')) {
+                  const gate = new Promise(resolve => {
+                    window.releaseDecode = () => { desc.set.call(this, url); resolve(); };
+                  });
+                  this.decode = () => gate.then(() => HTMLImageElement.prototype.decode.call(this));
+                } else desc.set.call(this, url);
+              }
+            });""")
+        self.click("btnUndo")
+        self.wait.until(lambda d: self.js("return !!window.releaseDecode"))
+        self.tab(2)
+        self.size(280, 180)
+        self.click("btnFreehand")
+        self.drag((22, 22), (88, 88))
+        expected = self.png()
+        self.assertNotEqual(expected, bands(280, 180))
+        self.js("releaseDecode()")
+        self.wait.until(lambda d: "400×220" in self.css(".v2-tab:nth-child(1)").text)
+        self.size(280, 180)
+        self.assertEqual(self.png(), expected)
+        self.click("btnUndo")
+        self.wait.until(lambda d: self.el("btnRedo").is_enabled())
+        self.assertEqual(self.png(), bands(280, 180))
+        self.tab(1)
+        self.size(400, 220)
+        self.click("btnRedo")
+        self.size(400, 200)
+
+
+class Clipboard(BrowserTest):
+    def test_failed_cut_keeps_previous_copy(self):
+        original = bands(200, 140)
+        self.load(original)
+        self.drag((30, 20), (30, 50))
+        self.click("btnV2Copy")
+        expected = original.crop((0, 20, 200, 50))
+        self.assertEqual(self.clipboard(), expected)
+        self.drag((60, 60), (60, 105))
+        self.js("""
+            window.encodePng = HTMLCanvasElement.prototype.toDataURL;
+            HTMLCanvasElement.prototype.toDataURL = () => 'data:,';""")
+        try:
+            ActionChains(self.driver).key_down(Keys.CONTROL).send_keys("x").key_up(Keys.CONTROL).perform()
+        finally:
+            self.js("HTMLCanvasElement.prototype.toDataURL = window.encodePng")
+        self.assertTrue(self.el("btnQuickDelete").is_displayed())
+        self.assertFalse(self.el("btnUndo").is_enabled())
+        self.assertEqual(self.js("return clipboardProbe.attempts"), 1)
+        self.assertEqual(self.png(), original)
+        self.click("btnV2AddTab")
+        self.click("btnV2PasteLocal")
+        self.size(*expected.size)
+        self.assertEqual(self.png(), expected)
+
+    def test_selected_overlay(self):
+        self.load(bands(400, 240))
+        overlay = Image.new("RGBA", (32, 32), PURPLE)
+        overlay.putpixel((0, 0), (0, 0, 0, 0))
+        path = self.files / "overlay.png"
+        overlay.save(path)
+        self.upload(path)
+        self.wait.until(lambda d: self.el("btnUndo").is_enabled())
+        self.click("btnV2Copy")
+        self.assertEqual(self.clipboard(), overlay)
+        before = self.png()
+        self.js("clipboardProbe.reject = true")
+        ActionChains(self.driver).key_down(Keys.CONTROL).send_keys("x").key_up(Keys.CONTROL).perform()
+        self.wait.until(lambda d: self.js("return clipboardProbe.attempts === 2"))
+        self.assertEqual(self.png(), bands(400, 240))
+        self.click("btnV2AddTab")
+        self.click("btnV2PasteLocal")
+        self.size(32, 32)
+        self.assertEqual(self.png(), overlay)
+        self.tab(1)
+        self.click("btnUndo")
+        self.wait.until(lambda d: self.el("btnRedo").is_enabled())
+        self.assertEqual(self.png(), before)
+
+    def test_margins(self):
+        for color in ("white", (0, 0, 0, 0)):
+            if color != "white":
+                self.click("btnV2AddTab")
+            base = Image.new("RGBA", (400, 240), color)
+            base.paste(BLUE, (0, 0, 5, 5))
+            self.load(base)
+            path = self.files / "layer.png"
+            Image.new("RGBA", (32, 32), PURPLE).save(path)
+            self.upload(path)
+            self.wait.until(lambda d: self.el("btnUndo").is_enabled())
+            self.assertEqual(self.png().size, (400, 240))
+            self.keys(Keys.DELETE)
+            self.assertEqual(self.png(), base)
+            self.click("btnUndo")
+            self.wait.until(lambda d: self.el("btnRedo").is_enabled())
+            self.assertEqual(self.png().size, (400, 240))
+
+
+class History(BrowserTest):
+    def test_empty_blob_keeps_raw_pixels(self):
+        self.load(bands(200, 140))
+        self.js("""
+            window.encoderCalls = 0;
+            window.encodeBlob = HTMLCanvasElement.prototype.toBlob;
+            HTMLCanvasElement.prototype.toBlob = cb => { encoderCalls++; cb(null); };""")
+        try:
+            for height in (120, 100):
+                self.drag((55, 20), (55, 40))
+                self.keys(Keys.DELETE)
+                self.size(200, height)
+            self.wait.until(lambda d: self.js("return encoderCalls > 0 && !editorDiagnostics().encoding"))
+        finally:
+            self.js("HTMLCanvasElement.prototype.toBlob = window.encodeBlob")
+        for button, height, row in (("btnUndo", 120, 40), ("btnRedo", 100, 60)):
+            self.click(button)
+            self.size(200, height)
+            self.assertEqual(self.png().getpixel((10, 20)), (10, row, 137, 255))
+
+    def test_shared_annotation_history(self):
+        self.load(bands(400, 240))
+        self.click("btnFreehand")
+        self.frame()
+        before = self.js("return editorDiagnostics()")
+        # Dispatch one independent gesture per line. No calls to editor commands.
+        self.js("""
+            const c = arguments[0], r = c.getBoundingClientRect();
+            function point(type, x, y) {
+              c.dispatchEvent(new PointerEvent(type, {bubbles: true, isPrimary: true,
+                clientX: r.x + x, clientY: r.y + y, pointerId: 1, button: 0}));
+            }
+            for (let i = 0; i < 50; i++) {
+              point("pointerdown", 12, 12 + i * 4);
+              point("pointermove", 50, 12 + i * 4);
+              point("pointerup", 70, 12 + i * 4);
+            }
+        """, self.el("mainCanvas"))
+        self.frame()
+        after = self.js("return editorDiagnostics()")
+        self.assertEqual(after["encodes"], before["encodes"])
+        self.assertEqual(after["versions"], 1)
+        self.assertEqual(after["rebuilds"], before["rebuilds"])
+        self.assertEqual(len(self.project()["annotations"]), 50)
+        self.click("btnUndo")
+        self.wait.until(lambda d: self.el("btnRedo").is_enabled())
+        self.assertEqual(len(self.project()["annotations"]), 49)
+        self.drag((100, 150), (200, 160))
+        self.assertFalse(self.el("btnRedo").is_enabled())
+        self.assertEqual(len(self.project()["annotations"]), 50)
+
+    def test_pixel_history_limit(self):
+        self.load(bands(400, 240))
+        # 51 successive 5-column trims leave the original row/column markers
+        # intact. Wait for every displayed width before starting the next trim.
+        widths = self.driver.execute_async_script("""
+            const [c, done] = arguments;
+            const frame = () => new Promise(requestAnimationFrame);
+            async function trim() {
+              const widths = [];
+              for (let i = 0; i < 51; i++) {
+                const r = c.getBoundingClientRect();
+                for (const [name, x] of [["pointerdown", 10], ["pointermove", 15], ["pointerup", 15]]) {
+                  c.dispatchEvent(new PointerEvent(name, {bubbles: true, isPrimary: true,
+                    clientX: r.x + r.width * x/c.width, clientY: r.y + 50, pointerId: 1, button: 0}));
+                }
+                await frame(); await frame();
+                document.getElementById("btnQuickDelete").click();
+                await frame();
+                widths.push(c.width);
+              }
+              return widths;
+            }
+            trim().then(done, e => done(String(e)));""", self.el("mainCanvas"))
+        self.assertEqual(widths, list(range(395, 140, -5)))
+        self.wait.until(lambda d: self.js("return editorDiagnostics().encoding === 0"))
+        self.assertEqual(self.js("return editorDiagnostics().versions"), 51)
+        restored = self.driver.execute_async_script("""
+            const [c, done] = arguments, undo = document.getElementById("btnUndo");
+            const frame = () => new Promise(requestAnimationFrame);
+            async function replay() {
+              const widths = [];
+              for (let i = 0; i < 50; i++) {
+                const prev = c.width;
+                undo.click();
+                while (c.width === prev) await frame();
+                widths.push(c.width);
+              }
+              return widths;
+            }
+            replay().then(done, e => done(String(e)));""", self.el("mainCanvas"))
+        self.assertEqual(restored, list(range(150, 400, 5)))
+        self.assertFalse(self.el("btnUndo").is_enabled())
+        self.assertEqual(self.png().getpixel((10, 55)), (15, 55, 137, 255))
+        self.click("btnFlipH")
+        self.frame()
+        self.assertFalse(self.el("btnRedo").is_enabled())
+
+
+class Touch(BrowserTest):
+    def touch(self, start, end=None, cancel=False):
+        def action(event, point):
+            points = [{"x": point[0], "y": point[1], "id": 1}] if point else []
+            self.cdp("Input.dispatchTouchEvent", type=event, touchPoints=points)
+
+        action("touchStart", start)
+        if end:
+            # A one-event jump looks like a fling to Chromium, which can
+            # suppress the next tap. Feed a continuous drag across frames.
+            for i in range(1, 7):
+                action("touchMove", tuple(a + (b - a) * i / 6 for a, b in zip(start, end)))
+                self.frame()
+        action("touchCancel" if cancel else "touchEnd", None)
+        self.frame()
+
+    def tap(self, name):
+        self.wait.until(lambda d: self.el(name).is_enabled() and self.el(name).is_displayed())
+        point = self.js("""const r = arguments[0].getBoundingClientRect();
+                           return [r.left + r.width / 2, r.top + r.height / 2]""", self.el(name))
+        self.touch(point)
+
+    def test_touch_core_actions(self):
+        self.cdp("Emulation.setTouchEmulationEnabled", enabled=True, maxTouchPoints=1)
+        original = bands(180, 180)
+        for i, width in enumerate([390, 768, 1024, 1440]):
+            self.cdp("Emulation.setDeviceMetricsOverride", width=width, height=844,
+                     deviceScaleFactor=1, mobile=True)
+            self.frame()
+            self.assertEqual(self.js("return innerWidth"), width)
+            if i:
+                self.tap("btnV2AddTab")
+            self.load(original)
+            left, top = self.js("""const r = arguments[0].getBoundingClientRect();
+                                   return [r.left, r.top]""", self.el("mainCanvas"))
+            start, end = (left + 20, top + 30), (left + 20, top + 70)
+            self.touch(start, end, cancel=True)
+            self.assertFalse(self.el("btnQuickDelete").is_displayed())
+            self.assertFalse(self.el("btnUndo").is_enabled())
+            self.touch(start, end)
+            self.tap("btnQuickDelete")
+            self.size(180, 140)
+            self.tap("btnUndo")
+            self.size(180, 180)
+            self.tap("btnV2Copy")
+            self.assertEqual(self.clipboard(i), original)
+            before = set(self.output.glob("*.png"))
+            self.tap("btnSave")
+            path = self.wait.until(lambda d: next(iter(set(self.output.glob("*.png")) - before), False))
+            with Image.open(path) as image:
+                self.assertEqual(image.convert("RGBA"), original)
 
 
 if __name__ == "__main__":
-    run_e2e()
+    unittest.main(testRunner=unittest.TextTestRunner(verbosity=2, resultclass=Evidence))

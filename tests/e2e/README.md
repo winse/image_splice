@@ -1,0 +1,23 @@
+# 成品页回归测试
+
+使用 Python 3.11 或更新版本和 Google Chrome 或 Chromium。在仓库根目录执行以下命令。浏览器依赖只用于测试，运行 `npm run verify` 无需安装 Python 包。
+
+```shell
+python -m pip install -r tests/e2e/requirements.txt
+npm run verify
+npm run test:e2e
+```
+
+最后一行等同于 `python tests/e2e/verify_v2.py`。仅重跑一个用例可用 `python tests/e2e/verify_v2.py Studio.test_demo_history`。在 Windows 上建议使用与浏览器版本匹配的 ChromeDriver。如未指定驱动，Selenium Manager 会查找驱动，首次运行可能需要联网。
+
+| 可选环境变量 | 用途 |
+| --- | --- |
+| `CHROME_BIN` | Chrome 或 Chromium 可执行文件的完整路径 |
+| `CHROMEDRIVER` | ChromeDriver 可执行文件的完整路径 |
+| `E2E_DIST` | 成品目录，默认使用仓库根目录下的 `dist`。可指向独立的旧版构建做回归对照 |
+| `E2E_ARTIFACTS` | 失败记录目录，默认由系统在临时目录分配，失败时打印实际位置 |
+| `E2E_TIMEOUT` | 等待画布、按钮、下载或数据库变化的秒数，默认 8 |
+
+每个用例由 ChromeDriver 建立全新的临时浏览器配置和下载目录。测试从临时回环 HTTP 服务下的 `/image_splice/` 加载构建文件，禁用外部站点请求。用例内切换窗口或刷新时共享该用例的 IndexedDB。剪贴板写入使用内存替身，通过实际生成的 PNG 校验透明度、颜色和尺寸。触控使用 Chromium 触摸事件模拟，真实跨应用剪贴板和真机触控仍须单独验证。
+
+样本 `fixtures/legacy.isplice.json` 与 `fixtures/legacy.draft.json` 来自基线 `5f35b03` 的工程导出与 IndexedDB 保存流程，使用合成底图、两张重叠贴图、序号、文字和笔迹。其他样本由 Pillow 按已知像素值生成。测试失败时保存截图、异常、浏览器日志、画布尺寸、输入文件和已下载的输出。CI 只上传通过测试的同一份 Pages 文件，失败时上传诊断材料并跳过部署。
